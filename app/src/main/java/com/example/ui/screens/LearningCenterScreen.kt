@@ -5,12 +5,12 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +37,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,12 +67,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AppRole
 import com.example.data.model.LearningMaterial
+import com.example.ui.components.BaristamaScrollableTabs
+import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillTabItem
 import com.example.ui.components.ScoutSymbolIllustration
 import com.example.ui.components.SectionHeader
+import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.ScoutRed
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
@@ -93,23 +96,36 @@ fun LearningCenterScreen(
     onOpenQuiz: () -> Unit
 ) {
     val context = LocalContext.current
+    val appConfig = LocalBaristamaConfig.current
+    val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val materialsState by viewModel.materialsState.collectAsStateWithLifecycle()
     val materials = (materialsState as? UiState.Success)?.data.orEmpty()
 
+    var statusTab by remember { mutableIntStateOf(0) } // 0 = Semua, 1 = Selesai, 2 = Belum
     var selectedCategory by remember { mutableStateOf("Semua") }
     var viewingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var editingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
 
-    val canEdit = activeRole != AppRole.ANGGOTA
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val completedCount = materials.count { it.completed }
+    val pendingCount = (materials.size - completedCount).coerceAtLeast(0)
 
-    val filtered = remember(materials, selectedCategory) {
-        materials.filter { selectedCategory == "Semua" || it.category == selectedCategory }
+    val filtered = remember(materials, selectedCategory, statusTab) {
+        materials.filter { mat ->
+            val matchCat = selectedCategory == "Semua" || mat.category == selectedCategory
+            val matchStatus = when (statusTab) {
+                1 -> mat.completed
+                2 -> !mat.completed
+                else -> true
+            }
+            matchCat && matchStatus
+        }
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
             if (canEdit) {
                 FloatingActionButton(
@@ -117,7 +133,7 @@ fun LearningCenterScreen(
                         editingMaterial = null
                         showFormDialog = true
                     },
-                    containerColor = ScoutRed,
+                    containerColor = primaryColor,
                     contentColor = Color.White
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Tambah Bahan Ajar")
@@ -125,127 +141,137 @@ fun LearningCenterScreen(
             }
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(innerPadding)
         ) {
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_scout_learning),
-                            contentDescription = "Pusat Belajar Baristama",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                            contentScale = ContentScale.Crop
-                        )
-                        SectionHeader(
-                            title = "Pusat Belajar Baristama",
-                            subtitle = "$completedCount dari ${materials.size} materi selesai dipelajari"
-                        )
-                        FilledTonalButton(onClick = onOpenQuiz, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Rounded.Quiz, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Buka Kuis & Latihan Soal Kepramukaan")
-                        }
-                    }
-                }
-            }
+            BaristamaSegmentedTabs(
+                tabs = listOf(
+                    PillTabItem("Semua (${materials.size})"),
+                    PillTabItem("Selesai ($completedCount)"),
+                    PillTabItem("Belum ($pendingCount)")
+                ),
+                selectedIndex = statusTab,
+                onSelect = { statusTab = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
 
-            item {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    learningCategories.forEach { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat) }
-                        )
-                    }
-                }
-            }
-
-            if (filtered.isEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 item {
-                    EmptyStatePanel(
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        title = "Belum ada materi di kategori ini",
-                        subtitle = "Pembina dapat menambahkan bahan ajar baru melalui tombol +."
-                    )
-                }
-            } else {
-                items(filtered, key = { it.id }) { mat ->
                     Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewingMaterial = mat },
+                        shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
-                                    Text(
-                                        text = mat.category,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ScoutOnGoldContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                                Surface(
-                                    color = if (mat.completed) StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (mat.completed) "Selesai" else "Belum Selesai",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (mat.completed) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_scout_learning),
+                                contentDescription = "Pusat Belajar ${appConfig.appName}",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                            SectionHeader(
+                                title = "Pusat Belajar ${appConfig.appName}",
+                                subtitle = "$completedCount dari ${materials.size} materi selesai dipelajari"
+                            )
+                            if (appConfig.studentAllowQuiz || canEdit) {
+                                FilledTonalButton(onClick = onOpenQuiz, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Rounded.Quiz, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Buka Kuis & Latihan Soal Kepramukaan")
                                 }
                             }
-                            Text(mat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(mat.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(onClick = { viewModel.toggleMaterialCompleted(mat) }) {
-                                    Icon(
-                                        if (mat.completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                        contentDescription = null,
-                                        tint = if (mat.completed) StatusHadir else ScoutRed,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (mat.completed) "Selesai" else "Tandai Selesai")
+                        }
+                    }
+                }
+
+                item {
+                    BaristamaScrollableTabs(
+                        tabs = learningCategories.map { PillTabItem(it) },
+                        selectedIndex = learningCategories.indexOf(selectedCategory).coerceAtLeast(0),
+                        onSelect = { selectedCategory = learningCategories[it] }
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            title = "Belum ada materi di tab ini",
+                            subtitle = if (canEdit) "Admin atau Pembina dapat menambahkan bahan ajar baru melalui tombol +." else "Pilih kategori atau tab lain untuk membaca materi kepramukaan."
+                        )
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { mat ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewingMaterial = mat },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = mat.category,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ScoutOnGoldContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (mat.completed) StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (mat.completed) "Selesai" else "Belum Selesai",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (mat.completed) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
-                                if (canEdit) {
-                                    Row {
-                                        IconButton(onClick = {
-                                            editingMaterial = mat
-                                            showFormDialog = true
-                                        }) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Materi")
-                                        }
-                                        IconButton(onClick = { viewModel.deleteLearningMaterial(mat.id) }) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "Hapus Materi", tint = MaterialTheme.colorScheme.error)
+                                Text(mat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(mat.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(onClick = { viewModel.toggleMaterialCompleted(mat) }) {
+                                        Icon(
+                                            if (mat.completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = if (mat.completed) StatusHadir else primaryColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (mat.completed) "Selesai" else "Tandai Selesai")
+                                    }
+                                    if (canEdit) {
+                                        Row {
+                                            IconButton(onClick = {
+                                                editingMaterial = mat
+                                                showFormDialog = true
+                                            }) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Materi")
+                                            }
+                                            IconButton(onClick = { viewModel.deleteLearningMaterial(mat.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Materi", tint = MaterialTheme.colorScheme.error)
+                                            }
                                         }
                                     }
                                 }
@@ -253,8 +279,8 @@ fun LearningCenterScreen(
                         }
                     }
                 }
+                item { Spacer(Modifier.height(72.dp)) }
             }
-            item { Spacer(Modifier.height(72.dp)) }
         }
     }
 
@@ -267,7 +293,7 @@ fun LearningCenterScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(mat.category, style = MaterialTheme.typography.labelMedium, color = ScoutRed)
+                    Text(mat.category, style = MaterialTheme.typography.labelMedium, color = primaryColor)
                     if (mat.title.contains("Semaphore", ignoreCase = true)) {
                         ScoutSymbolIllustration("SEMAPHORE_A")
                     } else if (mat.title.contains("Morse", ignoreCase = true)) {
@@ -299,17 +325,19 @@ fun LearningCenterScreen(
                         viewModel.toggleMaterialCompleted(mat)
                         viewingMaterial = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScoutRed)
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
                 ) {
                     Text(if (mat.completed) "Buka Kembali" else "Tandai Selesai")
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
-                        viewingMaterial = null
-                        onOpenQuiz()
-                    }) { Text("Latihan Kuis") }
+                    if (appConfig.studentAllowQuiz || canEdit) {
+                        TextButton(onClick = {
+                            viewingMaterial = null
+                            onOpenQuiz()
+                        }) { Text("Latihan Kuis") }
+                    }
                     TextButton(onClick = { viewingMaterial = null }) { Text("Tutup") }
                 }
             }

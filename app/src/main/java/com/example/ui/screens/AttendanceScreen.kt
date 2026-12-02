@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +23,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -41,19 +43,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,9 +64,10 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
 import com.example.ui.components.AttendanceStatusPill
-import com.example.ui.components.SectionHeader
-import com.example.ui.theme.ScoutGold
-import com.example.ui.theme.ScoutRed
+import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillTabItem
+import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.StatusAlpa
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusIzin
@@ -79,19 +80,38 @@ import com.example.util.QrAttendanceScannerDialog
 @Composable
 fun AttendanceScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
+    val appConfig = LocalBaristamaConfig.current
+    val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val recordsState by viewModel.recordsState.collectAsStateWithLifecycle()
 
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
+    if (!canEdit) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            EmptyStatePanel(
+                icon = Icons.Rounded.Lock,
+                title = "Fitur Khusus Admin & Pembina",
+                subtitle = "Pengisian dan pengelolaan absensi hanya dapat diakses oleh Admin atau Pembina."
+            )
+        }
+        return
+    }
+
     val members = (membersState as? UiState.Success)?.data.orEmpty().filter { it.status == "Aktif" }.sortedBy { it.nia }
     val sessions = (sessionsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
     val allRecords = (recordsState as? UiState.Success)?.data.orEmpty()
 
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Input Absensi, 1 = Riwayat Sesi
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Catat Absensi, 1 = Riwayat Sesi
     var editingSessionId by remember { mutableStateOf("") }
     var date by remember { mutableStateOf("2026-12-02") }
-    var topic by remember { mutableStateOf("Latihan Rutin Baristama") }
+    var topic by remember(appConfig.appName) { mutableStateOf("Latihan Rutin ${appConfig.appName}") }
     var reguFilter by remember { mutableStateOf("Semua") }
     var classFilter by remember { mutableStateOf("Semua") }
     var showQrScanner by remember { mutableStateOf(false) }
@@ -107,10 +127,19 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    val filteredMembers = remember(members, reguFilter, classFilter) {
+    val reguChoices = remember(appConfig.reguPutraName, appConfig.reguPutriName) {
+        listOf("Semua", appConfig.reguPutraName, appConfig.reguPutriName).distinct()
+    }
+
+    val filteredMembers = remember(members, reguFilter, classFilter, appConfig) {
         members.filter { m ->
-            (reguFilter == "Semua" || m.regu == reguFilter) &&
-                (classFilter == "Semua" || m.className == classFilter)
+            val matchRegu = when (reguFilter) {
+                "Semua" -> true
+                appConfig.reguPutraName -> m.regu.equals(appConfig.reguPutraName, ignoreCase = true) || m.gender == "Putra"
+                appConfig.reguPutriName -> m.regu.equals(appConfig.reguPutriName, ignoreCase = true) || m.gender == "Putri"
+                else -> m.regu.equals(reguFilter, ignoreCase = true)
+            }
+            matchRegu && (classFilter == "Semua" || m.className == classFilter)
         }
     }
 
@@ -119,7 +148,6 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
     ) { uri: Uri? ->
         uri?.let {
             val headers = listOf("Tanggal", "NIA", "Nama", "Regu", "Kelas", "Status", "Catatan")
-            val memberMap = members.associateBy { m -> m.id }
             val rows = filteredMembers.map { m ->
                 val st = draftStatuses[m.id] ?: AttendanceStatus.HADIR
                 val note = draftNotes[m.id].orEmpty()
@@ -143,8 +171,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             ExportUtils.writePdfReport(
                 context = context,
                 uri = it,
-                title = "Laporan Absensi Latihan Pramuka",
-                subtitle = "$date • $topic • SDN Kencana Indah 02",
+                title = "Laporan Absensi Latihan ${appConfig.appName}",
+                subtitle = "$date • $topic • ${appConfig.schoolName}",
                 headers = headers,
                 rows = rows
             )
@@ -154,23 +182,28 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text(if (editingSessionId.isBlank()) "Catat Absensi" else "Edit Sesi") }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Riwayat (${sessions.size})") }
-            )
-        }
+        BaristamaSegmentedTabs(
+            tabs = listOf(
+                PillTabItem(
+                    label = if (editingSessionId.isBlank()) "Catat Absensi" else "Edit Sesi",
+                    icon = Icons.Rounded.FactCheck,
+                    testTag = "attendance_entry_tab"
+                ),
+                PillTabItem(
+                    label = "Riwayat (${sessions.size})",
+                    icon = Icons.Rounded.History,
+                    testTag = "attendance_history_tab"
+                )
+            ),
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
 
         if (selectedTab == 0) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
@@ -197,7 +230,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                listOf("Semua", "Meong Congkok", "Bougenville").forEach { r ->
+                                reguChoices.forEach { r ->
                                     FilterChip(selected = reguFilter == r, onClick = { reguFilter = r }, label = { Text(r) })
                                 }
                                 listOf("Kelas 4", "Kelas 5", "Kelas 6").forEach { c ->
@@ -271,7 +304,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         viewModel.saveAttendanceSession(session, records)
                                         editingSessionId = ""
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ScoutRed),
+                                    enabled = filteredMembers.isNotEmpty() && topic.trim().length >= 2,
+                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("save_attendance_button")
@@ -280,10 +314,16 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     Spacer(Modifier.width(6.dp))
                                     Text("Simpan Absensi")
                                 }
-                                OutlinedButton(onClick = { exportPdfLauncher.launch("Rekap_Absensi_$date.pdf") }) {
+                                OutlinedButton(
+                                    onClick = { exportPdfLauncher.launch("Rekap_Absensi_$date.pdf") },
+                                    enabled = filteredMembers.isNotEmpty()
+                                ) {
                                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Unduh Rekap PDF")
                                 }
-                                OutlinedButton(onClick = { exportCsvLauncher.launch("Rekap_Absensi_$date.csv") }) {
+                                OutlinedButton(
+                                    onClick = { exportCsvLauncher.launch("Rekap_Absensi_$date.csv") },
+                                    enabled = filteredMembers.isNotEmpty()
+                                ) {
                                     Icon(Icons.Rounded.Download, contentDescription = "Unduh Rekap Excel")
                                 }
                             }
@@ -291,52 +331,66 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                     }
                 }
 
-                items(filteredMembers, key = { it.id }) { member ->
-                    val status = draftStatuses[member.id] ?: AttendanceStatus.HADIR
-                    val note = draftNotes[member.id].orEmpty()
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("${member.nia} • ${member.className} • ${member.regu}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                AttendanceStatusPill(status)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AttendanceStatus.entries.forEach { st ->
-                                    val stColor = when (st) {
-                                        AttendanceStatus.HADIR -> StatusHadir
-                                        AttendanceStatus.IZIN -> StatusIzin
-                                        AttendanceStatus.SAKIT -> StatusSakit
-                                        AttendanceStatus.ALPA -> StatusAlpa
-                                    }
-                                    FilterChip(
-                                        selected = status == st,
-                                        onClick = { draftStatuses[member.id] = st },
-                                        label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = stColor.copy(alpha = 0.16f),
-                                            selectedLabelColor = stColor
+                if (filteredMembers.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.FactCheck,
+                            title = "Belum ada anggota aktif",
+                            subtitle = "Tambahkan anggota di menu Data Anggota terlebih dahulu untuk mulai mencatat absensi."
+                        )
+                    }
+                } else {
+                    items(filteredMembers, key = { it.id }) { member ->
+                        val status = draftStatuses[member.id] ?: AttendanceStatus.HADIR
+                        val note = draftNotes[member.id].orEmpty()
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${member.nia} • ${member.className} • ${member.regu}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+                                    AttendanceStatusPill(status)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AttendanceStatus.entries.forEach { st ->
+                                        val stColor = when (st) {
+                                            AttendanceStatus.HADIR -> StatusHadir
+                                            AttendanceStatus.IZIN -> StatusIzin
+                                            AttendanceStatus.SAKIT -> StatusSakit
+                                            AttendanceStatus.ALPA -> StatusAlpa
+                                        }
+                                        FilterChip(
+                                            selected = status == st,
+                                            onClick = { draftStatuses[member.id] = st },
+                                            label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = stColor.copy(alpha = 0.16f),
+                                                selectedLabelColor = stColor
+                                            )
+                                        )
+                                    }
+                                }
+                                if (status != AttendanceStatus.HADIR) {
+                                    OutlinedTextField(
+                                        value = note,
+                                        onValueChange = { draftNotes[member.id] = it },
+                                        label = { Text("Catatan ketidakhadiran") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                            }
-                            if (status != AttendanceStatus.HADIR) {
-                                OutlinedTextField(
-                                    value = note,
-                                    onValueChange = { draftNotes[member.id] = it },
-                                    label = { Text("Catatan ketidakhadiran") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
                             }
                         }
                     }
@@ -345,31 +399,43 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(sessions, key = { it.id }) { session ->
-                    val sesRecs = allRecords.filter { it.sessionId == session.id }
-                    val h = sesRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
-                    val iz = sesRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
-                    val sk = sesRecs.count { it.attendanceStatus == AttendanceStatus.SAKIT }
-                    val al = sesRecs.count { it.attendanceStatus == AttendanceStatus.ALPA }
+                if (sessions.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.History,
+                            title = "Belum ada riwayat absensi",
+                            subtitle = "Sesi absensi yang Anda simpan akan muncul di tab ini."
+                        )
+                    }
+                } else {
+                    items(sessions, key = { it.id }) { session ->
+                        val sesRecs = allRecords.filter { it.sessionId == session.id }
+                        val h = sesRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
+                        val iz = sesRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
+                        val sk = sesRecs.count { it.attendanceStatus == AttendanceStatus.SAKIT }
+                        val al = sesRecs.count { it.attendanceStatus == AttendanceStatus.ALPA }
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(session.topic, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("${session.date} • Pembina: ${session.createdBy}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (activeRole != AppRole.ANGGOTA) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(session.topic, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${session.date} • Pembina: ${session.createdBy}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     IconButton(onClick = {
                                         editingSessionId = session.id
                                         date = session.date
@@ -388,14 +454,14 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "Hapus Riwayat", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
+                                HorizontalDivider()
+                                Text(
+                                    text = "Hadir: $h  •  Izin: $iz  •  Sakit: $sk  •  Alpa: $al",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = primaryColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
-                            HorizontalDivider()
-                            Text(
-                                text = "Hadir: $h  •  Izin: $iz  •  Sakit: $sk  •  Alpa: $al",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ScoutRed,
-                                fontWeight = FontWeight.SemiBold
-                            )
                         }
                     }
                 }

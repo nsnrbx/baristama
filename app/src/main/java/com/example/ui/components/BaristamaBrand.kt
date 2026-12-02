@@ -1,17 +1,23 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -21,20 +27,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppRole
 import com.example.data.model.AttendanceStatus
+import com.example.ui.theme.LocalBaristamaConfig
+import com.example.ui.theme.ScoutCreamContainer
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutInk
@@ -50,25 +62,176 @@ import com.example.ui.theme.StatusIzinContainer
 import com.example.ui.theme.StatusSakit
 import com.example.ui.theme.StatusSakitContainer
 
+data class PillTabItem(
+    val label: String,
+    val icon: ImageVector? = null,
+    val testTag: String = ""
+)
+
+@Composable
+fun BaristamaSegmentedTabs(
+    tabs: List<PillTabItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val primaryColor = MaterialTheme.colorScheme.primary
+            tabs.forEachIndexed { index, tab ->
+                val selected = index == selectedIndex
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) primaryColor else Color.Transparent,
+                    animationSpec = spring(),
+                    label = "pill_tab_bg"
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = spring(),
+                    label = "pill_tab_fg"
+                )
+                Surface(
+                    color = bgColor,
+                    shape = RoundedCornerShape(12.dp),
+                    shadowElevation = if (selected) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(index) }
+                        .then(if (tab.testTag.isNotBlank()) Modifier.testTag(tab.testTag) else Modifier)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (tab.icon != null) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                tint = fgColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = fgColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BaristamaScrollableTabs(
+    tabs: List<PillTabItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val primaryColor = MaterialTheme.colorScheme.primary
+        tabs.forEachIndexed { index, tab ->
+            val selected = index == selectedIndex
+            Surface(
+                color = if (selected) primaryColor else MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) primaryColor else MaterialTheme.colorScheme.outlineVariant
+                ),
+                shadowElevation = if (selected) 2.dp else 0.dp,
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onSelect(index) }
+                    .then(if (tab.testTag.isNotBlank()) Modifier.testTag(tab.testTag) else Modifier)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (tab.icon != null) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else primaryColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun BaristamaEmblem(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp
 ) {
+    val config = LocalBaristamaConfig.current
     Surface(
         modifier = modifier.size(size),
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFFE9E9E9),
         border = BorderStroke(1.5.dp, ScoutGold)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_app_icon),
-            contentDescription = "Logo Baristama SDN Kencana Indah 02",
-            modifier = Modifier
-                .size(size)
-                .clip(RoundedCornerShape(14.dp)),
-            contentScale = ContentScale.Crop
-        )
+        if (config.customLogoUri.isNotBlank()) {
+            AsyncImage(
+                model = config.customLogoUri,
+                contentDescription = "Logo ${config.appName} ${config.schoolName}",
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Image(
+                painter = painterResource(id = R.drawable.img_app_icon),
+                contentDescription = "Logo ${config.appName} ${config.schoolName}",
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Crop
+            )
+        }
     }
 }
 
@@ -78,6 +241,7 @@ fun BaristamaWordmark(
     showTagline: Boolean = true,
     lightOnDark: Boolean = false
 ) {
+    val config = LocalBaristamaConfig.current
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
@@ -87,10 +251,10 @@ fun BaristamaWordmark(
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Baristama",
+                    text = config.appName,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (lightOnDark) Color.White else ScoutRed
+                    color = if (lightOnDark) Color.White else MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.width(6.dp))
                 Surface(
@@ -98,7 +262,7 @@ fun BaristamaWordmark(
                     shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = "22.119-120",
+                        text = config.gudepNumber,
                         style = MaterialTheme.typography.labelSmall,
                         color = ScoutOnGoldContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -107,9 +271,9 @@ fun BaristamaWordmark(
             }
             if (showTagline) {
                 Text(
-                    text = "Scout Management System • Aktif, Kreatif, Berkarakter.",
+                    text = "${config.appSubtitle} • ${config.tagline}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (lightOnDark) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (lightOnDark) Color.White.copy(alpha = 0.88f) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -178,6 +342,7 @@ fun StatMetricCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
@@ -199,9 +364,9 @@ fun StatMetricCard(
                 )
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.12f)),
+                        .background(accentColor.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -244,7 +409,7 @@ fun SectionHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -271,7 +436,7 @@ fun EmptyStatePanel(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(containerColor = ScoutCreamContainer.copy(alpha = 0.55f)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
@@ -283,7 +448,7 @@ fun EmptyStatePanel(
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
                     .background(ScoutRedContainer),
                 contentAlignment = Alignment.Center
@@ -294,12 +459,14 @@ fun EmptyStatePanel(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = ScoutInk
+                color = ScoutInk,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
         }
     }

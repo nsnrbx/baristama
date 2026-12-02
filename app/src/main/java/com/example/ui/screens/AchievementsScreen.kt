@@ -10,11 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,15 +62,17 @@ import com.example.data.model.AppRole
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatMetricCard
+import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.ScoutRed
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 
 @Composable
 fun AchievementsScreen(viewModel: BaristamaViewModel) {
+    val appConfig = LocalBaristamaConfig.current
+    val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val achievementsState by viewModel.achievementsState.collectAsStateWithLifecycle()
     val list = (achievementsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
@@ -78,11 +80,12 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
     var editingItem by remember { mutableStateOf<Achievement?>(null) }
     var showDialog by remember { mutableStateOf(false) }
 
-    val canEdit = activeRole != AppRole.ANGGOTA
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val juara1Count = list.count { it.rank.contains("1") || it.rank.contains("Umum", ignoreCase = true) }
     val year2026Count = list.count { it.date.startsWith("2026") }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
             if (canEdit) {
                 FloatingActionButton(
@@ -90,7 +93,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                         editingItem = null
                         showDialog = true
                     },
-                    containerColor = ScoutRed,
+                    containerColor = primaryColor,
                     contentColor = Color.White
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Tambah Prestasi")
@@ -113,17 +116,17 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Image(
                             painter = painterResource(id = R.drawable.img_scout_trophy),
-                            contentDescription = "Galeri Prestasi Baristama",
+                            contentDescription = "Galeri Prestasi ${appConfig.appName}",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(130.dp)
                                 .clip(RoundedCornerShape(14.dp)),
                             contentScale = ContentScale.Crop
                         )
-                        SectionHeader("Prestasi & Penghargaan Baristama", "Rekap piala dan piagam SDN Kencana Indah 02")
+                        SectionHeader("Prestasi & Penghargaan ${appConfig.appName}", "Rekap piala dan piagam ${appConfig.schoolName}")
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             StatMetricCard("Total Prestasi", "${list.size}", "Tahun 2026: $year2026Count piala", Icons.Rounded.EmojiEvents, ScoutGold, Modifier.weight(1f))
-                            StatMetricCard("Juara 1 / Umum", "$juara1Count", "Kwarran & Kwarcab", Icons.Rounded.EmojiEvents, ScoutRed, Modifier.weight(1f))
+                            StatMetricCard("Juara 1 / Umum", "$juara1Count", "Kwarran ${appConfig.kwarranName} & Kwarcab", Icons.Rounded.EmojiEvents, primaryColor, Modifier.weight(1f))
                         }
                     }
                 }
@@ -134,7 +137,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                     EmptyStatePanel(
                         icon = Icons.Rounded.EmojiEvents,
                         title = "Belum ada catatan prestasi",
-                        subtitle = "Tambahkan piala dan piagam kejuaraan Gugus Depan."
+                        subtitle = if (canEdit) "Tambahkan piala dan piagam kejuaraan Gugus Depan." else "Catatan kejuaraan gugus depan akan muncul di sini."
                     )
                 }
             } else {
@@ -172,7 +175,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                                 Text(item.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("${item.level} • ${item.competitionCategory}", style = MaterialTheme.typography.bodySmall, color = ScoutRed)
+                            Text("${item.level} • ${item.competitionCategory}", style = MaterialTheme.typography.bodySmall, color = primaryColor)
                             Text("Peraih: ${item.participantOrRegu}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                             if (item.description.isNotBlank()) {
                                 Text(item.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -201,9 +204,9 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
 
     if (showDialog) {
         var title by remember { mutableStateOf(editingItem?.title ?: "") }
-        var level by remember { mutableStateOf(editingItem?.level ?: "Kwartir Ranting Rancaekek") }
+        var level by remember { mutableStateOf(editingItem?.level ?: "Kwartir Ranting ${appConfig.kwarranName}") }
         var date by remember { mutableStateOf(editingItem?.date ?: "2026-12-02") }
-        var participant by remember { mutableStateOf(editingItem?.participantOrRegu ?: "Regu Meong Congkok") }
+        var participant by remember { mutableStateOf(editingItem?.participantOrRegu ?: "Regu ${appConfig.reguPutraName}") }
         var category by remember { mutableStateOf(editingItem?.competitionCategory ?: "PBB & Ketangkasan") }
         var rank by remember { mutableStateOf(editingItem?.rank ?: "Juara 1") }
         var desc by remember { mutableStateOf(editingItem?.description ?: "") }
@@ -231,7 +234,16 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                         Text(if (photoUri.isBlank()) "Pilih Foto Dokumentasi" else "Foto Dipilih (Ganti)")
                     }
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Nama Kejuaraan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    SimpleDropdownField("Tingkat", level, listOf("Gugus Depan 22.119-22.120", "Kwartir Ranting Rancaekek", "Kwartir Cabang Kab. Bandung", "Kwartir Daerah Jawa Barat")) { level = it }
+                    SimpleDropdownField(
+                        "Tingkat",
+                        level,
+                        listOf(
+                            "Gugus Depan ${appConfig.gudepNumber}",
+                            "Kwartir Ranting ${appConfig.kwarranName}",
+                            "Kwartir Cabang Kab. Bandung",
+                            "Kwartir Daerah Jawa Barat"
+                        )
+                    ) { level = it }
                     OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Tanggal (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = participant, onValueChange = { participant = it }, label = { Text("Peserta / Regu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Kategori Lomba") }, singleLine = true, modifier = Modifier.fillMaxWidth())

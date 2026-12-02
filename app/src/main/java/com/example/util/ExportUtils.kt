@@ -65,7 +65,7 @@ object ExportUtils {
             val page = pdf.startPage(pageInfo)
             val canvas = page.canvas
 
-            canvas.drawText("BARISTAMA • SDN Kencana Indah 02", margin, 40f, subtitlePaint)
+            canvas.drawText("Baristama • SDN Kencana Indah 02", margin, 40f, subtitlePaint)
             canvas.drawText(title, margin, 62f, titlePaint)
             canvas.drawText(subtitle, margin, 78f, subtitlePaint)
             canvas.drawLine(margin, 88f, pageWidth - margin, 88f, dividerPaint)

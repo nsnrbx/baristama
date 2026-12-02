@@ -11,13 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +33,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,11 +62,13 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppRole
 import com.example.data.model.GalleryPhoto
+import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
+import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.ScoutRed
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 
@@ -91,6 +92,8 @@ private val PRESET_ART_OPTIONS = listOf(
 
 @Composable
 fun GalleryScreen(viewModel: BaristamaViewModel) {
+    val appConfig = LocalBaristamaConfig.current
+    val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val galleryState by viewModel.galleryState.collectAsStateWithLifecycle()
     val photos = (galleryState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
@@ -100,12 +103,13 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
     var editingPhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
 
-    val canEdit = activeRole != AppRole.ANGGOTA
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val filteredPhotos = remember(photos, selectedCategory) {
         if (selectedCategory == "Semua") photos else photos.filter { it.category == selectedCategory }
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
             if (canEdit) {
                 FloatingActionButton(
@@ -113,7 +117,7 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
                         editingPhoto = null
                         showFormDialog = true
                     },
-                    containerColor = ScoutRed,
+                    containerColor = primaryColor,
                     contentColor = Color.White,
                     modifier = Modifier.testTag("add_gallery_fab")
                 ) {
@@ -131,21 +135,17 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
         ) {
             item {
                 SectionHeader(
-                    title = "Galeri Dokumentasi Baristama",
-                    subtitle = "Album foto kegiatan Gugus Depan 22.119–22.120 SDN Kencana Indah 02"
+                    title = "Galeri Dokumentasi ${appConfig.appName}",
+                    subtitle = "Album foto kegiatan Gudep ${appConfig.gudepNumber} ${appConfig.schoolName}"
                 )
             }
 
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(GALLERY_CATEGORIES) { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat) }
-                        )
-                    }
-                }
+                BaristamaScrollableTabs(
+                    tabs = GALLERY_CATEGORIES.map { PillTabItem(it) },
+                    selectedIndex = GALLERY_CATEGORIES.indexOf(selectedCategory).coerceAtLeast(0),
+                    onSelect = { selectedCategory = GALLERY_CATEGORIES[it] }
+                )
             }
 
             if (filteredPhotos.isEmpty()) {
@@ -153,7 +153,7 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
                     EmptyStatePanel(
                         icon = Icons.Rounded.PhotoLibrary,
                         title = "Belum ada dokumentasi foto",
-                        subtitle = "Unggah foto kegiatan latihan, perkemahan, lomba, atau pelantikan."
+                        subtitle = if (canEdit) "Unggah foto kegiatan latihan, perkemahan, lomba, atau pelantikan." else "Foto dokumentasi kegiatan akan tampil di sini."
                     )
                 }
             } else {

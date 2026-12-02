@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Badge
@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Quiz
@@ -49,11 +50,11 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,24 +77,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.firebase.signOut
 import com.example.data.model.AppRole
 import com.example.data.model.NavMenu
-import com.example.data.model.StaffAccount
+import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.BaristamaWordmark
+import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
 import com.example.ui.theme.ScoutRed
 import com.example.ui.theme.ScoutRedContainer
 import com.example.ui.viewmodel.BaristamaViewModel
-import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.launch
 
 fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
@@ -114,18 +111,22 @@ fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainAppShell(viewModel: BaristamaViewModel) {
-    val context = LocalContext.current
+fun MainAppShell(
+    viewModel: BaristamaViewModel,
+    onSignOut: () -> Unit,
+    onLockForMemberLogin: () -> Unit
+) {
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val activePortalName by viewModel.activePortalName.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
-    val staffState by viewModel.staffAccountsState.collectAsStateWithLifecycle()
+    val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
 
     var currentMenu by rememberSaveable { mutableStateOf(NavMenu.DASHBOARD) }
-    var showRoleDialog by rememberSaveable { mutableStateOf(false) }
+    var showPreviewRoleDialog by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -141,22 +142,21 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
         BackHandler { currentMenu = NavMenu.DASHBOARD }
     }
 
-    val visibleMenus = remember(activeRole) {
+    // Strict RBAC: Anggota (Siswa) ONLY sees enabled student features — zero access to attendance entry, grading CRUD, member roster CRUD, inventory, or admin reports.
+    val visibleMenus = remember(activeRole, appConfig) {
         when (activeRole) {
             AppRole.ADMIN -> NavMenu.entries.toList()
-            AppRole.PEMBINA -> NavMenu.entries.toList()
-            AppRole.ANGGOTA -> listOf(
-                NavMenu.DASHBOARD,
-                NavMenu.MEMBERS,
-                NavMenu.ANALYTICS,
-                NavMenu.LEARNING,
-                NavMenu.QUIZ,
-                NavMenu.AGENDA,
-                NavMenu.ASSESSMENT,
-                NavMenu.ACHIEVEMENTS,
-                NavMenu.GALLERY,
-                NavMenu.SETTINGS
-            )
+            AppRole.PEMBINA -> NavMenu.entries.filter { it != NavMenu.ADMINISTRATION }
+            AppRole.ANGGOTA -> buildList {
+                add(NavMenu.DASHBOARD)
+                if (appConfig.studentAllowLearning) add(NavMenu.LEARNING)
+                if (appConfig.studentAllowQuiz) add(NavMenu.QUIZ)
+                if (appConfig.studentAllowAgenda) add(NavMenu.AGENDA)
+                if (appConfig.studentAllowAssessment) add(NavMenu.ASSESSMENT)
+                if (appConfig.studentAllowAchievements) add(NavMenu.ACHIEVEMENTS)
+                if (appConfig.studentAllowGallery) add(NavMenu.GALLERY)
+                add(NavMenu.SETTINGS)
+            }
         }
     }
 
@@ -166,14 +166,36 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
         }
     }
 
-    val bottomTabs = remember(visibleMenus) {
-        listOf(
-            NavMenu.DASHBOARD,
-            NavMenu.MEMBERS,
-            if (NavMenu.ATTENDANCE in visibleMenus) NavMenu.ATTENDANCE else NavMenu.QUIZ,
-            NavMenu.LEARNING,
-            NavMenu.AGENDA
-        )
+    val bottomTabs = remember(visibleMenus, activeRole) {
+        if (activeRole == AppRole.ANGGOTA) {
+            val studentPreferred = listOf(
+                NavMenu.DASHBOARD,
+                NavMenu.LEARNING,
+                NavMenu.QUIZ,
+                NavMenu.AGENDA,
+                NavMenu.ACHIEVEMENTS,
+                NavMenu.SETTINGS
+            ).filter { it in visibleMenus }
+            studentPreferred.take(5)
+        } else {
+            listOf(
+                NavMenu.DASHBOARD,
+                NavMenu.MEMBERS,
+                NavMenu.ATTENDANCE,
+                NavMenu.ANALYTICS,
+                NavMenu.AGENDA
+            )
+        }
+    }
+
+    val topPillTabs = remember(visibleMenus) {
+        visibleMenus.map { menu ->
+            PillTabItem(
+                label = menu.shortLabel,
+                icon = navIconFor(menu),
+                testTag = "top_tab_${menu.route}"
+            )
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -197,13 +219,9 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .clickable {
-                                    scope.launch { drawerState.close() }
-                                    showRoleDialog = true
-                                },
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -218,7 +236,7 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "SDN Kencana Indah 02",
+                                        text = appConfig.schoolName,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -239,15 +257,38 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                                     Icon(navIconFor(menu), contentDescription = menu.title)
                                 },
                                 colors = NavigationDrawerItemDefaults.colors(
-                                    selectedContainerColor = ScoutRedContainer,
-                                    selectedIconColor = ScoutRed,
-                                    selectedTextColor = ScoutRed
+                                    selectedContainerColor = primaryContainer,
+                                    selectedIconColor = primaryColor,
+                                    selectedTextColor = primaryColor
                                 ),
                                 modifier = Modifier
                                     .padding(horizontal = 12.dp, vertical = 2.dp)
                                     .testTag("drawer_nav_${menu.route}")
                             )
                         }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        if (!viewModel.isMemberPinSession && viewModel.hasFirebaseHostSession) {
+                            NavigationDrawerItem(
+                                label = { Text("Kunci ke Login Anggota") },
+                                selected = false,
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    onLockForMemberLogin()
+                                },
+                                icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                            )
+                        }
+                        NavigationDrawerItem(
+                            label = { Text("Keluar") },
+                            selected = false,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                onSignOut()
+                            },
+                            icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = ScoutRed) },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -282,68 +323,122 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                     modifier = Modifier.weight(1f),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
-                        TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = ScoutRed,
-                                titleContentColor = Color.White,
-                                navigationIconContentColor = Color.White,
-                                actionIconContentColor = Color.White
-                            ),
-                            navigationIcon = {
-                                IconButton(
-                                    onClick = { scope.launch { drawerState.open() } },
-                                    modifier = Modifier.testTag("open_drawer_button")
-                                ) {
-                                    Icon(Icons.Rounded.Menu, contentDescription = "Menu Navigasi")
-                                }
-                            },
-                            title = {
-                                Column {
-                                    Text(
-                                        text = currentMenu.title,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Baristama • Gudep 22.119–22.120",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.85f)
-                                    )
-                                }
-                            },
-                            actions = {
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.18f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier
-                                        .padding(end = 10.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { showRoleDialog = true }
-                                        .testTag("role_switcher_chip")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                        Column(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
+                            TopAppBar(
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = primaryColor,
+                                    titleContentColor = Color.White,
+                                    navigationIconContentColor = Color.White,
+                                    actionIconContentColor = Color.White
+                                ),
+                                navigationIcon = {
+                                    IconButton(
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.testTag("open_drawer_button")
                                     ) {
+                                        Icon(Icons.Rounded.Menu, contentDescription = "Menu Navigasi")
+                                    }
+                                },
+                                title = {
+                                    Column {
                                         Text(
-                                            text = activeRole.label,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = currentMenu.title,
+                                            style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(Modifier.width(4.dp))
-                                        Icon(
-                                            Icons.Rounded.SwapHoriz,
-                                            contentDescription = "Ganti Peran",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
+                                        Text(
+                                            text = "${appConfig.appName} • Gudep ${appConfig.gudepNumber}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.88f)
                                         )
                                     }
+                                },
+                                actions = {
+                                    if (!viewModel.isMemberPinSession && viewModel.hasFirebaseHostSession) {
+                                        IconButton(
+                                            onClick = onLockForMemberLogin,
+                                            modifier = Modifier.testTag("lock_member_login_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Lock,
+                                                contentDescription = "Mode Login Anggota",
+                                                tint = Color.White
+                                            )
+                                        }
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .padding(end = 10.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable { showPreviewRoleDialog = true }
+                                                .testTag("role_switcher_chip")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = activeRole.label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    Icons.Rounded.SwapHoriz,
+                                                    contentDescription = "Pratinjau Tampilan",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.padding(end = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = activeRole.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = onSignOut) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Logout,
+                                                contentDescription = "Keluar",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
                                 }
+                            )
+
+                            // Precision top module pill tab strip for 1-tap navigation across all permitted modules
+                            if (!isWideScreen) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    BaristamaScrollableTabs(
+                                        tabs = topPillTabs,
+                                        selectedIndex = visibleMenus.indexOf(currentMenu).coerceAtLeast(0),
+                                        onSelect = { idx ->
+                                            visibleMenus.getOrNull(idx)?.let { currentMenu = it }
+                                        },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
-                        )
+                        }
                     },
                     bottomBar = {
                         if (!isWideScreen) {
@@ -357,6 +452,11 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                                         onClick = { currentMenu = tab },
                                         icon = { Icon(navIconFor(tab), contentDescription = tab.title) },
                                         label = { Text(tab.shortLabel, maxLines = 1) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = primaryColor,
+                                            selectedTextColor = primaryColor,
+                                            indicatorColor = primaryContainer
+                                        ),
                                         modifier = Modifier.testTag("bottom_nav_${tab.route}")
                                     )
                                 }
@@ -374,7 +474,9 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                             when (menu) {
                                 NavMenu.DASHBOARD -> DashboardScreen(
                                     viewModel = viewModel,
-                                    onNavigate = { currentMenu = it }
+                                    onNavigate = { target ->
+                                        if (target in visibleMenus) currentMenu = target
+                                    }
                                 )
                                 NavMenu.MEMBERS -> MembersScreen(viewModel = viewModel)
                                 NavMenu.ATTENDANCE -> AttendanceScreen(viewModel = viewModel)
@@ -392,10 +494,8 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
                                 NavMenu.GALLERY -> GalleryScreen(viewModel = viewModel)
                                 NavMenu.SETTINGS -> SettingsScreen(
                                     viewModel = viewModel,
-                                    onOpenRolePortal = { showRoleDialog = true },
-                                    onSignOut = {
-                                        signOut(credentialManager, scope)
-                                    }
+                                    onLockForMemberLogin = onLockForMemberLogin,
+                                    onSignOut = onSignOut
                                 )
                             }
                         }
@@ -405,127 +505,56 @@ fun MainAppShell(viewModel: BaristamaViewModel) {
         }
     }
 
-    if (showRoleDialog) {
-        val accounts = (staffState as? UiState.Success)?.data.orEmpty()
-        RolePortalDialog(
-            activeRole = activeRole,
-            accounts = accounts,
-            onDismiss = { showRoleDialog = false },
-            onSelectQuickRole = { role ->
-                viewModel.switchRole(role)
-                showRoleDialog = false
+    if (showPreviewRoleDialog && !viewModel.isMemberPinSession) {
+        AlertDialog(
+            onDismissRequest = { showPreviewRoleDialog = false },
+            title = { Text("Pratinjau Tampilan Peran") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Sebagai Admin, Anda dapat melihat tampilan sesuai peran di Gudep 22.119–22.120:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    AppRole.entries.forEach { role ->
+                        Surface(
+                            color = if (activeRole == role) ScoutRedContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.previewRoleAsAdmin(role)
+                                    showPreviewRoleDialog = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(role.badgeTitle, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = when (role) {
+                                            AppRole.ADMIN -> "Kelola semua data, akun, absensi, nilai & rekap"
+                                            AppRole.PEMBINA -> "Kelola anggota, absensi, materi, agenda & nilai"
+                                            AppRole.ANGGOTA -> "Pratinjau menu siswa (Belajar, Kuis, Agenda, Prestasi)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                RoleBadgePill(role)
+                            }
+                        }
+                    }
+                }
             },
-            onLoginAccount = { account, pin ->
-                if (viewModel.loginWithStaffAccount(account, pin)) {
-                    showRoleDialog = false
+            confirmButton = {
+                TextButton(onClick = { showPreviewRoleDialog = false }) {
+                    Text("Tutup")
                 }
             }
         )
     }
-}
-
-@Composable
-private fun RolePortalDialog(
-    activeRole: AppRole,
-    accounts: List<StaffAccount>,
-    onDismiss: () -> Unit,
-    onSelectQuickRole: (AppRole) -> Unit,
-    onLoginAccount: (StaffAccount, String) -> Unit
-) {
-    var selectedAccount by remember { mutableStateOf<StaffAccount?>(null) }
-    var pinInput by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Portal Hak Akses Baristama") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Pilih peran cepat untuk demonstrasi atau masuk dengan PIN akun Gudep:",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                AppRole.entries.forEach { role ->
-                    Surface(
-                        color = if (activeRole == role) ScoutRedContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectQuickRole(role) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(role.badgeTitle, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = when (role) {
-                                        AppRole.ADMIN -> "Kelola semua data, akun, laporan & sistem"
-                                        AppRole.PEMBINA -> "Kelola anggota, absensi, materi, agenda & nilai"
-                                        AppRole.ANGGOTA -> "Lihat profil, absensi, belajar, kuis & prestasi"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            RoleBadgePill(role)
-                        }
-                    }
-                }
-
-                if (accounts.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text("Akun Terdaftar (PIN Demo: 1234 / 2211 / 0001)", style = MaterialTheme.typography.labelMedium)
-                    accounts.forEach { acc ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    selectedAccount = acc
-                                    pinInput = ""
-                                }
-                                .padding(vertical = 6.dp, horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("${acc.fullName} (${acc.username})", style = MaterialTheme.typography.bodySmall)
-                            RoleBadgePill(acc.appRole)
-                        }
-                    }
-                }
-
-                selectedAccount?.let { acc ->
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { pinInput = it },
-                        label = { Text("Masukkan PIN untuk ${acc.username}") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            if (selectedAccount != null) {
-                TextButton(onClick = { onLoginAccount(selectedAccount!!, pinInput) }) {
-                    Text("Masuk Akun")
-                }
-            } else {
-                TextButton(onClick = onDismiss) {
-                    Text("Tutup")
-                }
-            }
-        },
-        dismissButton = {
-            if (selectedAccount != null) {
-                TextButton(onClick = { selectedAccount = null }) {
-                    Text("Batal")
-                }
-            }
-        }
-    )
 }

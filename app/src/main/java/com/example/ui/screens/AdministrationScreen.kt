@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SupervisorAccount
 import androidx.compose.material3.Card
@@ -41,8 +42,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppRole
+import com.example.data.model.BaristamaAppConfig
+import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.SectionHeader
-import com.example.ui.theme.ScoutRed
+import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.util.ExportUtils
@@ -50,6 +54,25 @@ import com.example.util.ExportUtils
 @Composable
 fun AdministrationScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
+    val appConfig = LocalBaristamaConfig.current
+    val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
+
+    if (activeRole == AppRole.ANGGOTA || viewModel.isMemberPinSession) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            EmptyStatePanel(
+                icon = Icons.Rounded.Lock,
+                title = "Fitur Khusus Admin & Pembina",
+                subtitle = "Buku induk, arsip administrasi, dan ekspor laporan PDF/Excel hanya dapat diakses oleh Admin dan Pembina."
+            )
+        }
+        return
+    }
+
     val members = ((viewModel.membersState.collectAsStateWithLifecycle().value as? UiState.Success)?.data).orEmpty()
     val sessions = ((viewModel.sessionsState.collectAsStateWithLifecycle().value as? UiState.Success)?.data).orEmpty()
     val records = ((viewModel.recordsState.collectAsStateWithLifecycle().value as? UiState.Success)?.data).orEmpty()
@@ -61,8 +84,8 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
 
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
         uri?.let {
-            val (title, headers, rows) = buildAdminReportData(pendingReportType, members, sessions, records, inventory, staff, achievements)
-            ExportUtils.writePdfReport(context, it, title, "Arsip Digital Baristama • Gudep 22.119-22.120", headers, rows)
+            val (title, headers, rows) = buildAdminReportData(pendingReportType, appConfig, members, sessions, records, inventory, staff, achievements)
+            ExportUtils.writePdfReport(context, it, title, "Arsip Digital ${appConfig.appName} • Gudep ${appConfig.gudepNumber}", headers, rows)
                 .onSuccess { viewModel.showMessage("$title (PDF) berhasil diekspor") }
                 .onFailure { e -> viewModel.showMessage("Gagal ekspor PDF: ${e.localizedMessage}") }
         }
@@ -70,7 +93,7 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
 
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
         uri?.let {
-            val (title, headers, rows) = buildAdminReportData(pendingReportType, members, sessions, records, inventory, staff, achievements)
+            val (title, headers, rows) = buildAdminReportData(pendingReportType, appConfig, members, sessions, records, inventory, staff, achievements)
             ExportUtils.writeCsvReport(context, it, headers, rows)
                 .onSuccess { viewModel.showMessage("$title (Excel/CSV) berhasil diekspor") }
                 .onFailure { e -> viewModel.showMessage("Gagal ekspor CSV: ${e.localizedMessage}") }
@@ -96,11 +119,11 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
                 summary = "${members.size} anggota terdaftar (Putra: ${members.count { it.gender == "Putra" }}, Putri: ${members.count { it.gender == "Putri" }})",
                 onExportPdf = {
                     pendingReportType = "INDUK"
-                    pdfLauncher.launch("Buku_Induk_Anggota_Baristama.pdf")
+                    pdfLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.pdf")
                 },
                 onExportCsv = {
                     pendingReportType = "INDUK"
-                    csvLauncher.launch("Buku_Induk_Anggota_Baristama.csv")
+                    csvLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.csv")
                 }
             )
         }
@@ -112,11 +135,11 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
                 summary = "${sessions.size} pertemuan latihan • ${records.size} catatan kehadiran",
                 onExportPdf = {
                     pendingReportType = "HADIR"
-                    pdfLauncher.launch("Buku_Daftar_Hadir_Baristama.pdf")
+                    pdfLauncher.launch("Buku_Daftar_Hadir_${appConfig.appName}.pdf")
                 },
                 onExportCsv = {
                     pendingReportType = "HADIR"
-                    csvLauncher.launch("Buku_Daftar_Hadir_Baristama.csv")
+                    csvLauncher.launch("Buku_Daftar_Hadir_${appConfig.appName}.csv")
                 }
             )
         }
@@ -128,11 +151,11 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
                 summary = "${inventory.size} jenis barang • ${inventory.sumOf { it.quantity }} total unit",
                 onExportPdf = {
                     pendingReportType = "INVENTARIS"
-                    pdfLauncher.launch("Buku_Inventaris_Baristama.pdf")
+                    pdfLauncher.launch("Buku_Inventaris_${appConfig.appName}.pdf")
                 },
                 onExportCsv = {
                     pendingReportType = "INVENTARIS"
-                    csvLauncher.launch("Buku_Inventaris_Baristama.csv")
+                    csvLauncher.launch("Buku_Inventaris_${appConfig.appName}.csv")
                 }
             )
         }
@@ -142,14 +165,14 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
             AdminBookCard(
                 icon = Icons.Rounded.SupervisorAccount,
                 title = "Data Pembina & Data Regu",
-                summary = "${pembinaList.size} Pembina/Admin • 2 Regu (Meong Congkok & Bougenville)",
+                summary = "${pembinaList.size} Pembina/Admin • 2 Regu (${appConfig.reguPutraName} & ${appConfig.reguPutriName})",
                 onExportPdf = {
                     pendingReportType = "PEMBINA"
-                    pdfLauncher.launch("Data_Pembina_Regu_Baristama.pdf")
+                    pdfLauncher.launch("Data_Pembina_Regu_${appConfig.appName}.pdf")
                 },
                 onExportCsv = {
                     pendingReportType = "PEMBINA"
-                    csvLauncher.launch("Data_Pembina_Regu_Baristama.csv")
+                    csvLauncher.launch("Data_Pembina_Regu_${appConfig.appName}.csv")
                 }
             )
         }
@@ -161,11 +184,11 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
                 summary = "Ringkasan terpadu keanggotaan, kehadiran, latihan, dan prestasi (${achievements.size} piala)",
                 onExportPdf = {
                     pendingReportType = "TAHUNAN"
-                    pdfLauncher.launch("Laporan_Terpadu_Baristama_2026.pdf")
+                    pdfLauncher.launch("Laporan_Terpadu_${appConfig.appName}_2026.pdf")
                 },
                 onExportCsv = {
                     pendingReportType = "TAHUNAN"
-                    csvLauncher.launch("Laporan_Terpadu_Baristama_2026.csv")
+                    csvLauncher.launch("Laporan_Terpadu_${appConfig.appName}_2026.csv")
                 }
             )
         }
@@ -180,13 +203,14 @@ private fun AdminBookCard(
     onExportPdf: () -> Unit,
     onExportCsv: () -> Unit
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(icon, contentDescription = null, tint = ScoutRed)
+                Icon(icon, contentDescription = null, tint = primaryColor)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -210,6 +234,7 @@ private fun AdminBookCard(
 
 private fun buildAdminReportData(
     type: String,
+    appConfig: BaristamaAppConfig,
     members: List<com.example.data.model.ScoutMember>,
     sessions: List<com.example.data.model.AttendanceSession>,
     records: List<com.example.data.model.AttendanceRecord>,
@@ -218,7 +243,7 @@ private fun buildAdminReportData(
     achievements: List<com.example.data.model.Achievement>
 ): Triple<String, List<String>, List<List<String>>> = when (type) {
     "INDUK" -> Triple(
-        "Buku Induk Anggota Baristama",
+        "Buku Induk Anggota ${appConfig.appName}",
         listOf("NIA", "Nama", "JK", "Kelas", "Regu", "Jabatan", "Status"),
         members.map { listOf(it.nia, it.fullName, it.gender, it.className, it.regu, it.roleInRegu, it.status) }
     )
@@ -236,17 +261,17 @@ private fun buildAdminReportData(
         inventory.map { listOf(it.name, it.category, "${it.quantity}", "${it.availableQty}", it.condition, it.storageLocation) }
     )
     "PEMBINA" -> Triple(
-        "Data Pembina & Struktur Regu Gudep 22.119-22.120",
+        "Data Pembina & Struktur Regu Gudep ${appConfig.gudepNumber}",
         listOf("Nama", "Username", "Peran", "Status"),
         staff.map { listOf(it.fullName, it.username, it.role, if (it.active) "Aktif" else "Nonaktif") }
     )
     else -> Triple(
-        "Laporan Terpadu Baristama SDN Kencana Indah 02",
+        "Laporan Terpadu ${appConfig.appName} ${appConfig.schoolName}",
         listOf("Aspek", "Ringkasan", "Keterangan"),
         listOf(
-            listOf("Keanggotaan", "${members.size} Anggota", "Meong Congkok & Bougenville"),
+            listOf("Keanggotaan", "${members.size} Anggota", "${appConfig.reguPutraName} & ${appConfig.reguPutriName}"),
             listOf("Latihan", "${sessions.size} Pertemuan", "${records.size} Catatan Absensi"),
-            listOf("Prestasi", "${achievements.size} Kejuaraan", "Kwarran Rancaekek & Kwarcab"),
+            listOf("Prestasi", "${achievements.size} Kejuaraan", "Kwarran ${appConfig.kwarranName} & Kwarcab"),
             listOf("Inventaris", "${inventory.size} Jenis Barang", "${inventory.sumOf { it.quantity }} Unit")
         )
     )

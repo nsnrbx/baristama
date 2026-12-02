@@ -128,7 +128,7 @@ data class ScoutMember(
         put("birthPlace", birthPlace.trim())
         put("birthDate", birthDate.trim())
         put("className", className.trim())
-        put("regu", if (regu == "Bougenville") "Bougenville" else "Meong Congkok")
+        put("regu", regu.trim().ifBlank { if (gender == "Putri") "Bougenville" else "Meong Congkok" })
         put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" })
         put("address", address.trim())
         put("parentName", parentName.trim())
@@ -148,7 +148,7 @@ data class ScoutMember(
         put("birthPlace", birthPlace.trim())
         put("birthDate", birthDate.trim())
         put("className", className.trim())
-        put("regu", if (regu == "Bougenville") "Bougenville" else "Meong Congkok")
+        put("regu", regu.trim().ifBlank { if (gender == "Putri") "Bougenville" else "Meong Congkok" })
         put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" })
         put("address", address.trim())
         put("parentName", parentName.trim())
@@ -302,6 +302,17 @@ data class QuizQuestion(
         put("explanation", explanation.trim())
         if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
         put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("category", category.trim())
+        put("questionType", questionType.trim())
+        put("prompt", prompt.trim())
+        put("options", options.take(6))
+        put("correctAnswer", correctAnswer.trim())
+        put("explanation", explanation.trim())
+        if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
         put("updatedAt", FieldValue.serverTimestamp())
     }
 }
@@ -600,4 +611,107 @@ data class Announcement(
         "pinned" to pinned,
         "updatedAt" to FieldValue.serverTimestamp()
     )
+}
+
+enum class AppThemePalette(val key: String, val label: String) {
+    MERAH("MERAH", "Merah Pramuka"),
+    COKLAT("COKLAT", "Coklat Kwartir"),
+    BIRU("BIRU", "Biru Samudra"),
+    HIJAU("HIJAU", "Hijau Rimba"),
+    UNGU("UNGU", "Ungu Kreatif");
+
+    companion object {
+        fun fromKey(key: String?): AppThemePalette =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: MERAH
+    }
+}
+
+enum class AppThemeMode(val key: String, val label: String) {
+    SYSTEM("SYSTEM", "Ikuti Sistem"),
+    LIGHT("LIGHT", "Terang"),
+    DARK("DARK", "Gelap");
+
+    companion object {
+        fun fromKey(key: String?): AppThemeMode =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class BaristamaAppConfig(
+    @DocumentId val id: String = "main",
+    val userId: String = "",
+    val appName: String = "Baristama",
+    val appSubtitle: String = "Scout Management System",
+    val schoolName: String = "SDN Kencana Indah 02",
+    val gudepNumber: String = "22.119–22.120",
+    val kwarranName: String = "Rancaekek",
+    val reguPutraName: String = "Meong Congkok",
+    val reguPutriName: String = "Bougenville",
+    val tagline: String = "Aktif, Kreatif, Berkarakter.",
+    val heroBannerNote: String = "",
+    val customLogoUri: String = "",
+    val customHeroBannerUri: String = "",
+    val themeColorKey: String = AppThemePalette.MERAH.key,
+    val themeMode: String = AppThemeMode.SYSTEM.key,
+    val studentAllowLearning: Boolean = true,
+    val studentAllowQuiz: Boolean = true,
+    val studentAllowAgenda: Boolean = true,
+    val studentAllowAssessment: Boolean = true,
+    val studentAllowAchievements: Boolean = true,
+    val studentAllowGallery: Boolean = true,
+    val studentAllowQrCard: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toSaveMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("appName", appName.trim().ifBlank { "Baristama" })
+        put("appSubtitle", appSubtitle.trim().ifBlank { "Scout Management System" })
+        put("schoolName", schoolName.trim().ifBlank { "SDN Kencana Indah 02" })
+        put("gudepNumber", gudepNumber.trim().ifBlank { "22.119–22.120" })
+        put("kwarranName", kwarranName.trim().ifBlank { "Rancaekek" })
+        put("reguPutraName", reguPutraName.trim().ifBlank { "Meong Congkok" })
+        put("reguPutriName", reguPutriName.trim().ifBlank { "Bougenville" })
+        put("tagline", tagline.trim().ifBlank { "Aktif, Kreatif, Berkarakter." })
+        put("heroBannerNote", heroBannerNote.trim())
+        put("customLogoUri", customLogoUri.trim())
+        put("customHeroBannerUri", customHeroBannerUri.trim())
+        put("themeColorKey", AppThemePalette.fromKey(themeColorKey).key)
+        put("themeMode", AppThemeMode.fromKey(themeMode).key)
+        put("studentAllowLearning", studentAllowLearning)
+        put("studentAllowQuiz", studentAllowQuiz)
+        put("studentAllowAgenda", studentAllowAgenda)
+        put("studentAllowAssessment", studentAllowAssessment)
+        put("studentAllowAchievements", studentAllowAchievements)
+        put("studentAllowGallery", studentAllowGallery)
+        put("studentAllowQrCard", studentAllowQrCard)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("appName", appName.trim().ifBlank { "Baristama" })
+        put("appSubtitle", appSubtitle.trim().ifBlank { "Scout Management System" })
+        put("schoolName", schoolName.trim().ifBlank { "SDN Kencana Indah 02" })
+        put("gudepNumber", gudepNumber.trim().ifBlank { "22.119–22.120" })
+        put("kwarranName", kwarranName.trim().ifBlank { "Rancaekek" })
+        put("reguPutraName", reguPutraName.trim().ifBlank { "Meong Congkok" })
+        put("reguPutriName", reguPutriName.trim().ifBlank { "Bougenville" })
+        put("tagline", tagline.trim().ifBlank { "Aktif, Kreatif, Berkarakter." })
+        put("heroBannerNote", heroBannerNote.trim())
+        put("customLogoUri", customLogoUri.trim())
+        put("customHeroBannerUri", customHeroBannerUri.trim())
+        put("themeColorKey", AppThemePalette.fromKey(themeColorKey).key)
+        put("themeMode", AppThemeMode.fromKey(themeMode).key)
+        put("studentAllowLearning", studentAllowLearning)
+        put("studentAllowQuiz", studentAllowQuiz)
+        put("studentAllowAgenda", studentAllowAgenda)
+        put("studentAllowAssessment", studentAllowAssessment)
+        put("studentAllowAchievements", studentAllowAchievements)
+        put("studentAllowGallery", studentAllowGallery)
+        put("studentAllowQrCard", studentAllowQrCard)
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
 }

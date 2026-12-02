@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.BaristamaRepository
+import com.example.data.local.CachedPortalSnapshot
+import com.example.data.local.LocalPortalCache
 import com.example.data.model.Achievement
 import com.example.data.model.AgendaEvent
 import com.example.data.model.Announcement
@@ -11,6 +13,7 @@ import com.example.data.model.AppRole
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
+import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.GalleryPhoto
 import com.example.data.model.InventoryItem
 import com.example.data.model.InventoryTransaction
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -58,18 +62,26 @@ data class MemberAttendanceStat(
 
 class BaristamaViewModel(
     private val repository: BaristamaRepository,
+    private val portalCache: LocalPortalCache,
     val currentUserId: String,
     val userEmail: String,
-    val userDisplayName: String
+    val userDisplayName: String,
+    val initialPinAccount: StaffAccount? = null
 ) : ViewModel() {
 
-    private val _activeRole = MutableStateFlow(AppRole.ADMIN)
+    val isMemberPinSession: Boolean = initialPinAccount != null
+    val hasFirebaseHostSession: Boolean = currentUserId.isNotBlank() && !isMemberPinSession
+
+    private val _activeRole = MutableStateFlow(initialPinAccount?.appRole ?: AppRole.ADMIN)
     val activeRole: StateFlow<AppRole> = _activeRole.asStateFlow()
 
-    private val _activePortalName = MutableStateFlow(userDisplayName.ifBlank { "Administrator Baristama" })
+    private val _activePortalName = MutableStateFlow(
+        initialPinAccount?.fullName?.ifBlank { initialPinAccount.username }
+            ?: userDisplayName.ifBlank { "Admin Baristama" }
+    )
     val activePortalName: StateFlow<String> = _activePortalName.asStateFlow()
 
-    private val _linkedMemberId = MutableStateFlow("mem_01")
+    private val _linkedMemberId = MutableStateFlow(initialPinAccount?.linkedMemberId.orEmpty())
     val linkedMemberId: StateFlow<String> = _linkedMemberId.asStateFlow()
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
@@ -78,9 +90,20 @@ class BaristamaViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private fun <T> Flow<List<T>>.toSafeStateFlow(tag: String): StateFlow<UiState<List<T>>> =
-        this.map<List<T>, UiState<List<T>>> { UiState.Success(it) }
-            .catch { error ->
+    private val _cachedSnapshot = MutableStateFlow(portalCache.load())
+
+    private fun <T> Flow<List<T>>.toSafeStateFlow(
+        tag: String,
+        cacheSelector: (CachedPortalSnapshot) -> List<T>,
+        onSync: (CachedPortalSnapshot, List<T>) -> CachedPortalSnapshot
+    ): StateFlow<UiState<List<T>>> {
+        return if (currentUserId.isNotBlank()) {
+            this.map<List<T>, UiState<List<T>>> { list ->
+                val updated = onSync(_cachedSnapshot.value, list)
+                _cachedSnapshot.value = updated
+                portalCache.save(updated)
+                UiState.Success(list)
+            }.catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
@@ -88,36 +111,132 @@ class BaristamaViewModel(
                 val rootError = firestoreError ?: error
                 Log.w("BaristamaVM", "Error observing $tag", rootError)
                 emit(UiState.Error(rootError.message ?: "Gagal memuat $tag"))
-            }
-            .stateIn(
+            }.stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = UiState.Loading
             )
+        } else {
+            _cachedSnapshot
+                .map<CachedPortalSnapshot, UiState<List<T>>> { snap ->
+                    UiState.Success(cacheSelector(snap))
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = UiState.Success(cacheSelector(_cachedSnapshot.value))
+                )
+        }
+    }
 
-    val staffAccountsState = repository.observeStaffAccounts(currentUserId).toSafeStateFlow("akun")
-    val membersState = repository.observeMembers(currentUserId).toSafeStateFlow("anggota")
-    val sessionsState = repository.observeAttendanceSessions(currentUserId).toSafeStateFlow("sesi absensi")
-    val recordsState = repository.observeAttendanceRecords(currentUserId).toSafeStateFlow("catatan absensi")
-    val materialsState = repository.observeLearningMaterials(currentUserId).toSafeStateFlow("bahan ajar")
-    val quizQuestionsState = repository.observeQuizQuestions(currentUserId).toSafeStateFlow("soal kuis")
-    val quizAttemptsState = repository.observeQuizAttempts(currentUserId).toSafeStateFlow("riwayat kuis")
-    val agendaState = repository.observeAgendaEvents(currentUserId).toSafeStateFlow("agenda")
-    val assessmentsState = repository.observeAssessments(currentUserId).toSafeStateFlow("penilaian")
-    val achievementsState = repository.observeAchievements(currentUserId).toSafeStateFlow("prestasi")
-    val inventoryState = repository.observeInventoryItems(currentUserId).toSafeStateFlow("inventaris")
-    val transactionsState = repository.observeInventoryTransactions(currentUserId).toSafeStateFlow("transaksi inventaris")
-    val galleryState = repository.observeGalleryPhotos(currentUserId).toSafeStateFlow("galeri")
-    val announcementsState = repository.observeAnnouncements(currentUserId).toSafeStateFlow("pengumuman")
+    val staffAccountsState = repository.observeStaffAccounts(currentUserId).toSafeStateFlow(
+        tag = "akun",
+        cacheSelector = { it.staffAccounts },
+        onSync = { snap, list -> snap.copy(hostUserId = currentUserId, hostAdminName = userDisplayName, staffAccounts = list) }
+    )
+    val membersState = repository.observeMembers(currentUserId).toSafeStateFlow(
+        tag = "anggota",
+        cacheSelector = { it.members },
+        onSync = { snap, list -> snap.copy(members = list) }
+    )
+    val sessionsState = repository.observeAttendanceSessions(currentUserId).toSafeStateFlow(
+        tag = "sesi absensi",
+        cacheSelector = { it.sessions },
+        onSync = { snap, list -> snap.copy(sessions = list) }
+    )
+    val recordsState = repository.observeAttendanceRecords(currentUserId).toSafeStateFlow(
+        tag = "catatan absensi",
+        cacheSelector = { it.records },
+        onSync = { snap, list -> snap.copy(records = list) }
+    )
+    val materialsState = repository.observeLearningMaterials(currentUserId).toSafeStateFlow(
+        tag = "bahan ajar",
+        cacheSelector = { it.materials },
+        onSync = { snap, list -> snap.copy(materials = list) }
+    )
+    val quizQuestionsState = repository.observeQuizQuestions(currentUserId).toSafeStateFlow(
+        tag = "soal kuis",
+        cacheSelector = { it.quizQuestions },
+        onSync = { snap, list -> snap.copy(quizQuestions = list) }
+    )
+    val quizAttemptsState = repository.observeQuizAttempts(currentUserId).toSafeStateFlow(
+        tag = "riwayat kuis",
+        cacheSelector = { it.quizAttempts },
+        onSync = { snap, list -> snap.copy(quizAttempts = list) }
+    )
+    val agendaState = repository.observeAgendaEvents(currentUserId).toSafeStateFlow(
+        tag = "agenda",
+        cacheSelector = { it.agendaEvents },
+        onSync = { snap, list -> snap.copy(agendaEvents = list) }
+    )
+    val assessmentsState = repository.observeAssessments(currentUserId).toSafeStateFlow(
+        tag = "penilaian",
+        cacheSelector = { it.assessments },
+        onSync = { snap, list -> snap.copy(assessments = list) }
+    )
+    val achievementsState = repository.observeAchievements(currentUserId).toSafeStateFlow(
+        tag = "prestasi",
+        cacheSelector = { it.achievements },
+        onSync = { snap, list -> snap.copy(achievements = list) }
+    )
+    val inventoryState = repository.observeInventoryItems(currentUserId).toSafeStateFlow(
+        tag = "inventaris",
+        cacheSelector = { it.inventoryItems },
+        onSync = { snap, list -> snap.copy(inventoryItems = list) }
+    )
+    val transactionsState = repository.observeInventoryTransactions(currentUserId).toSafeStateFlow(
+        tag = "transaksi inventaris",
+        cacheSelector = { it.inventoryTransactions },
+        onSync = { snap, list -> snap.copy(inventoryTransactions = list) }
+    )
+    val galleryState = repository.observeGalleryPhotos(currentUserId).toSafeStateFlow(
+        tag = "galeri",
+        cacheSelector = { it.galleryPhotos },
+        onSync = { snap, list -> snap.copy(galleryPhotos = list) }
+    )
+    val announcementsState = repository.observeAnnouncements(currentUserId).toSafeStateFlow(
+        tag = "pengumuman",
+        cacheSelector = { it.announcements },
+        onSync = { snap, list -> snap.copy(announcements = list) }
+    )
+
+    private val _appConfigLocal = MutableStateFlow(_cachedSnapshot.value.appConfig)
+    val appConfigState: StateFlow<BaristamaAppConfig> = if (currentUserId.isNotBlank()) {
+        repository.observeAppConfig(currentUserId)
+            .map { list ->
+                val cfg = list.firstOrNull { it.id == "main" } ?: list.firstOrNull() ?: _appConfigLocal.value
+                _appConfigLocal.value = cfg
+                val updated = _cachedSnapshot.value.copy(appConfig = cfg)
+                _cachedSnapshot.value = updated
+                portalCache.save(updated)
+                cfg
+            }
+            .catch { emit(_appConfigLocal.value) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = _appConfigLocal.value
+            )
+    } else {
+        _cachedSnapshot
+            .map { it.appConfig }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = _cachedSnapshot.value.appConfig
+            )
+    }
 
     init {
-        viewModelScope.launch {
-            _isBusy.value = true
-            repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
-                .onFailure { err ->
-                    _feedbackMessage.value = "Gagal menyiapkan data awal: ${err.localizedMessage}"
-                }
-            _isBusy.value = false
+        if (currentUserId.isNotBlank() && initialPinAccount == null) {
+            viewModelScope.launch {
+                _isBusy.value = true
+                repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
+                    .onFailure { err ->
+                        _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
+                    }
+                _isBusy.value = false
+            }
         }
     }
 
@@ -129,40 +248,25 @@ class BaristamaViewModel(
         _feedbackMessage.value = msg
     }
 
-    fun switchRole(role: AppRole, portalName: String? = null, memberId: String? = null) {
+    fun previewRoleAsAdmin(role: AppRole) {
+        if (isMemberPinSession) return
         _activeRole.value = role
-        _activePortalName.value = portalName ?: when (role) {
-            AppRole.ADMIN -> "Admin Gudep 22.119-22.120"
-            AppRole.PEMBINA -> "Kak Hendra Wijaya, S.Pd."
-            AppRole.ANGGOTA -> "Raka Pratama (Pinru)"
+        _activePortalName.value = when (role) {
+            AppRole.ADMIN -> userDisplayName.ifBlank { "Admin Baristama" }
+            AppRole.PEMBINA -> "Pratinjau Pembina Gudep"
+            AppRole.ANGGOTA -> "Pratinjau Anggota Gudep"
         }
-        if (!memberId.isNullOrBlank()) {
-            _linkedMemberId.value = memberId
-        }
-        _feedbackMessage.value = "Masuk sebagai ${role.label}: ${_activePortalName.value}"
-    }
-
-    fun loginWithStaffAccount(account: StaffAccount, enteredPin: String): Boolean {
-        if (!account.active) {
-            _feedbackMessage.value = "Akun ini sedang dinonaktifkan."
-            return false
-        }
-        if (account.pinCode != enteredPin.trim()) {
-            _feedbackMessage.value = "PIN salah. Coba lagi."
-            return false
-        }
-        switchRole(
-            role = account.appRole,
-            portalName = account.fullName,
-            memberId = account.linkedMemberId.ifBlank { "mem_01" }
-        )
-        return true
+        _feedbackMessage.value = "Mode tampilan: ${role.label}"
     }
 
     val canManageMembers: Boolean get() = _activeRole.value == AppRole.ADMIN || _activeRole.value == AppRole.PEMBINA
     val canManageAdmin: Boolean get() = _activeRole.value == AppRole.ADMIN
 
     private fun runMutation(successMessage: String, block: suspend () -> Result<Any>) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val result = block()
@@ -176,10 +280,10 @@ class BaristamaViewModel(
     }
 
     fun saveStaffAccount(account: StaffAccount) =
-        runMutation("Akun berhasil disimpan") { repository.saveStaffAccount(account) }
+        runMutation("Akun login berhasil disimpan") { repository.saveStaffAccount(account) }
 
     fun deleteStaffAccount(id: String) =
-        runMutation("Akun dihapus") { repository.deleteStaffAccount(id) }
+        runMutation("Akun login dihapus") { repository.deleteStaffAccount(id) }
 
     fun saveMember(member: ScoutMember) =
         runMutation("Data anggota disimpan") { repository.saveMember(member) }
@@ -188,6 +292,10 @@ class BaristamaViewModel(
         runMutation("Anggota dihapus") { repository.deleteMember(id) }
 
     fun importMembersFromCsvRows(rows: List<List<String>>) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Impor anggota hanya tersedia untuk Admin."
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             var count = 0
@@ -233,19 +341,77 @@ class BaristamaViewModel(
     fun saveLearningMaterial(material: LearningMaterial) =
         runMutation("Bahan ajar disimpan") { repository.saveLearningMaterial(material) }
 
-    fun toggleMaterialCompleted(material: LearningMaterial) =
+    fun toggleMaterialCompleted(material: LearningMaterial) {
+        if (currentUserId.isBlank()) {
+            val updated = _cachedSnapshot.value.materials.map {
+                if (it.id == material.id) it.copy(completed = !it.completed) else it
+            }
+            val next = _cachedSnapshot.value.copy(materials = updated)
+            _cachedSnapshot.value = next
+            portalCache.save(next)
+            _feedbackMessage.value = if (material.completed) "Materi dibuka kembali" else "Materi ditandai selesai!"
+            return
+        }
         runMutation(if (material.completed) "Materi dibuka kembali" else "Materi ditandai selesai!") {
             repository.toggleMaterialCompleted(material)
         }
+    }
 
     fun deleteLearningMaterial(id: String) =
         runMutation("Bahan ajar dihapus") { repository.deleteLearningMaterial(id) }
 
     fun saveQuizQuestion(question: QuizQuestion) =
-        runMutation("Soal kuis ditambahkan") { repository.saveQuizQuestion(question) }
+        runMutation(if (question.id.isBlank()) "Soal kuis ditambahkan" else "Soal kuis diperbarui") {
+            repository.saveQuizQuestion(question)
+        }
 
-    fun saveQuizAttempt(attempt: QuizAttempt) =
+    fun deleteQuizQuestion(id: String) =
+        runMutation("Soal kuis dihapus") { repository.deleteQuizQuestion(id) }
+
+    fun saveAppConfig(config: BaristamaAppConfig) {
+        if (isMemberPinSession || _activeRole.value != AppRole.ADMIN) {
+            _feedbackMessage.value = "Hanya Admin yang dapat mengubah pengaturan aplikasi."
+            return
+        }
+        val clean = config.copy(
+            id = "main",
+            appName = config.appName.trim().ifBlank { "Baristama" },
+            appSubtitle = config.appSubtitle.trim().ifBlank { "Scout Management System" },
+            schoolName = config.schoolName.trim().ifBlank { "SDN Kencana Indah 02" },
+            gudepNumber = config.gudepNumber.trim().ifBlank { "22.119–22.120" },
+            kwarranName = config.kwarranName.trim().ifBlank { "Rancaekek" },
+            reguPutraName = config.reguPutraName.trim().ifBlank { "Meong Congkok" },
+            reguPutriName = config.reguPutriName.trim().ifBlank { "Bougenville" },
+            tagline = config.tagline.trim().ifBlank { "Aktif, Kreatif, Berkarakter." }
+        )
+        _appConfigLocal.value = clean
+        val next = _cachedSnapshot.value.copy(appConfig = clean)
+        _cachedSnapshot.value = next
+        portalCache.save(next)
+        if (currentUserId.isNotBlank()) {
+            runMutation("Perubahan aplikasi disimpan & diterapkan!") {
+                repository.saveAppConfig(clean)
+            }
+        } else {
+            _feedbackMessage.value = "Perubahan aplikasi disimpan!"
+        }
+    }
+
+    fun resetAppConfigToDefault() = saveAppConfig(BaristamaAppConfig())
+
+    fun saveQuizAttempt(attempt: QuizAttempt) {
+        if (currentUserId.isBlank()) {
+            val localAttempt = attempt.copy(id = "local_${System.currentTimeMillis()}")
+            val next = _cachedSnapshot.value.copy(
+                quizAttempts = _cachedSnapshot.value.quizAttempts + localAttempt
+            )
+            _cachedSnapshot.value = next
+            portalCache.save(next)
+            _feedbackMessage.value = "Skor kuis tersimpan!"
+            return
+        }
         runMutation("Skor kuis tersimpan ke papan peringkat!") { repository.saveQuizAttempt(attempt) }
+    }
 
     fun saveAgendaEvent(event: AgendaEvent) =
         runMutation("Agenda kegiatan disimpan") { repository.saveAgendaEvent(event) }
@@ -293,16 +459,21 @@ class BaristamaViewModel(
     fun deleteAnnouncement(id: String) =
         runMutation("Pengumuman dihapus") { repository.deleteAnnouncement(id) }
 
-    fun resetDemoData() = runMutation("Data demonstrasi Baristama berhasil disetel ulang") {
+    fun clearAllOperationalData() = runMutation("Seluruh data operasional dibersihkan (kurikulum tetap aman)") {
         repository.resetAndReseedDemoData(currentUserId, userDisplayName, userEmail)
     }
 
-    fun restoreFromBackupJson(jsonText: String) = viewModelScope.launch {
-        _isBusy.value = true
-        repository.restoreMembersFromBackupJson(jsonText)
-            .onSuccess { count -> _feedbackMessage.value = "Berhasil memulihkan $count data anggota dari cadangan" }
-            .onFailure { err -> _feedbackMessage.value = "Gagal memulihkan cadangan: ${err.localizedMessage}" }
-        _isBusy.value = false
+    fun exportPortalShareJson(): String = portalCache.exportPortalShareJson()
+
+    fun restoreFromBackupJson(jsonText: String) {
+        if (currentUserId.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.restoreMembersFromBackupJson(jsonText)
+                .onSuccess { count -> _feedbackMessage.value = "Berhasil memulihkan $count data anggota dari cadangan" }
+                .onFailure { err -> _feedbackMessage.value = "Gagal memulihkan cadangan: ${err.localizedMessage}" }
+            _isBusy.value = false
+        }
     }
 
     fun buildBackupJson(

@@ -33,12 +33,16 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,13 +83,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.model.AppRole
 import com.example.data.model.ScoutMember
+import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaEmblem
+import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillTabItem
+import com.example.ui.components.RoleBadgePill
+import com.example.ui.components.SectionHeader
 import com.example.ui.theme.ScoutCream
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutInk
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.ScoutRed
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
@@ -96,26 +105,34 @@ import com.example.util.QrBitmapImage
 fun MembersScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
-    val linkedMemberId by viewModel.linkedMemberId.collectAsStateWithLifecycle()
+    val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
-    val allMembers = (membersState as? UiState.Success)?.data.orEmpty()
+    val staffState by viewModel.staffAccountsState.collectAsStateWithLifecycle()
 
+    val allMembers = (membersState as? UiState.Success)?.data.orEmpty()
+    val staffAccounts = (staffState as? UiState.Success)?.data.orEmpty()
+    val accountByMemberId = remember(staffAccounts) {
+        staffAccounts.filter { it.linkedMemberId.isNotBlank() }.associateBy { it.linkedMemberId }
+    }
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Anggota, 1: Akun PIN, 2: Kartu & QR
     var searchQuery by remember { mutableStateOf("") }
     var reguFilter by remember { mutableStateOf("Semua") }
     var classFilter by remember { mutableStateOf("Semua") }
     var editingMember by remember { mutableStateOf<ScoutMember?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
     var cardMember by remember { mutableStateOf<ScoutMember?>(null) }
+    var accountDialogSeed by remember { mutableStateOf<StaffAccount?>(null) }
+    var showAccountDialog by remember { mutableStateOf(false) }
 
     val canEdit = activeRole != AppRole.ANGGOTA
+    val isAdmin = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
+    val primaryColor = MaterialTheme.colorScheme.primary
 
-    val filteredMembers = remember(allMembers, searchQuery, reguFilter, classFilter, activeRole, linkedMemberId) {
-        val base = if (activeRole == AppRole.ANGGOTA) {
-            allMembers.filter { it.id == linkedMemberId || it.nia.isNotBlank() }
-        } else {
-            allMembers
-        }
-        base.filter { m ->
+    val reguOptions = listOf(appConfig.reguPutraName, appConfig.reguPutriName).distinct()
+
+    val filteredMembers = remember(allMembers, searchQuery, reguFilter, classFilter) {
+        allMembers.filter { m ->
             val matchQuery = searchQuery.isBlank() ||
                 m.fullName.contains(searchQuery, ignoreCase = true) ||
                 m.nia.contains(searchQuery, ignoreCase = true)
@@ -150,8 +167,8 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
             ExportUtils.writePdfReport(
                 context = context,
                 uri = it,
-                title = "Buku Induk Anggota Baristama",
-                subtitle = "Total: ${filteredMembers.size} Anggota • SDN Kencana Indah 02",
+                title = "Buku Induk Anggota ${appConfig.appName}",
+                subtitle = "Total: ${filteredMembers.size} Anggota • ${appConfig.schoolName}",
                 headers = headers,
                 rows = rows
             )
@@ -170,128 +187,354 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
         }
     }
 
+    val shareAccountsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        uri?.let {
+            ExportUtils.writeTextFile(context, it, viewModel.exportPortalShareJson())
+                .onSuccess { viewModel.showMessage("Berkas akun anggota (.json) disimpan") }
+                .onFailure { e -> viewModel.showMessage("Gagal ekspor berkas: ${e.localizedMessage}") }
+        }
+    }
+
     Scaffold(
         floatingActionButton = {
-            if (canEdit) {
+            if (canEdit && selectedTab != 2) {
                 FloatingActionButton(
                     onClick = {
-                        editingMember = null
-                        showFormDialog = true
+                        if (selectedTab == 1 && isAdmin) {
+                            accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
+                            showAccountDialog = true
+                        } else {
+                            editingMember = null
+                            showFormDialog = true
+                        }
                     },
-                    containerColor = ScoutRed,
+                    containerColor = primaryColor,
                     contentColor = Color.White,
                     modifier = Modifier.testTag("add_member_fab")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Tambah Anggota")
+                    Icon(Icons.Rounded.Add, contentDescription = if (selectedTab == 1) "Buat Akun PIN" else "Tambah Anggota")
                 }
             }
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(innerPadding)
         ) {
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text("Cari nama atau NIA anggota...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                BaristamaSegmentedTabs(
+                    tabs = listOf(
+                        PillTabItem("Anggota (${allMembers.size})", Icons.Rounded.Groups, "members_tab_list"),
+                        PillTabItem("Akun PIN (${staffAccounts.size})", Icons.Rounded.Key, "members_tab_accounts"),
+                        PillTabItem("Kartu QR", Icons.Rounded.QrCode2, "members_tab_qr")
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("Semua", "Meong Congkok", "Bougenville").forEach { regu ->
-                        FilterChip(
-                            selected = reguFilter == regu,
-                            onClick = { reguFilter = regu },
-                            label = { Text(regu) }
-                        )
-                    }
-                    listOf("Semua", "Kelas 4", "Kelas 5", "Kelas 6").forEach { cls ->
-                        if (cls != "Semua") {
-                            FilterChip(
-                                selected = classFilter == cls,
-                                onClick = { classFilter = if (classFilter == cls) "Semua" else cls },
-                                label = { Text(cls) }
+            when (selectedTab) {
+                0 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                label = { Text("Cari nama atau NIA anggota...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                    }
-                }
-            }
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (canEdit) {
-                        FilledTonalButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }) {
-                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Impor Excel/CSV")
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                (listOf("Semua") + reguOptions).forEach { regu ->
+                                    FilterChip(
+                                        selected = reguFilter == regu,
+                                        onClick = { reguFilter = regu },
+                                        label = { Text(regu) }
+                                    )
+                                }
+                                listOf("Kelas 4", "Kelas 5", "Kelas 6").forEach { cls ->
+                                    FilterChip(
+                                        selected = classFilter == cls,
+                                        onClick = { classFilter = if (classFilter == cls) "Semua" else cls },
+                                        label = { Text(cls) }
+                                    )
+                                }
+                            }
                         }
-                    }
-                    OutlinedButton(onClick = { exportCsvLauncher.launch("Baristama_Anggota.csv") }) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ekspor Excel")
-                    }
-                    OutlinedButton(onClick = { exportPdfLauncher.launch("Baristama_Anggota.pdf") }) {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ekspor PDF")
-                    }
-                }
-            }
 
-            if (filteredMembers.isEmpty()) {
-                item {
-                    EmptyStatePanel(
-                        icon = Icons.Rounded.Badge,
-                        title = "Belum ada anggota ditemukan",
-                        subtitle = "Coba ubah kata kunci pencarian atau tambah anggota baru."
-                    )
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (canEdit) {
+                                    FilledTonalButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }) {
+                                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Impor Excel/CSV")
+                                    }
+                                }
+                                OutlinedButton(onClick = { exportCsvLauncher.launch("${appConfig.appName}_Anggota.csv") }) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ekspor Excel")
+                                }
+                                OutlinedButton(onClick = { exportPdfLauncher.launch("${appConfig.appName}_Anggota.pdf") }) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ekspor PDF")
+                                }
+                            }
+                        }
+
+                        if (filteredMembers.isEmpty()) {
+                            item {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.Badge,
+                                    title = "Belum ada data anggota",
+                                    subtitle = "Tambahkan anggota pramuka baru lewat tombol + di kanan bawah atau impor CSV."
+                                )
+                            }
+                        } else {
+                            items(filteredMembers, key = { it.id }) { member ->
+                                val linkedAccount = accountByMemberId[member.id]
+                                MemberCardRow(
+                                    member = member,
+                                    linkedAccount = linkedAccount,
+                                    canEdit = canEdit,
+                                    isAdmin = isAdmin,
+                                    reguPutraName = appConfig.reguPutraName,
+                                    onOpenCard = { cardMember = member },
+                                    onManagePin = {
+                                        val suggestedUser = member.fullName.lowercase()
+                                            .replace(" ", "")
+                                            .filter { it.isLetterOrDigit() }
+                                            .take(12)
+                                            .ifBlank { member.nia.filter { it.isLetterOrDigit() } }
+                                        accountDialogSeed = linkedAccount ?: StaffAccount(
+                                            username = suggestedUser,
+                                            pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
+                                            fullName = member.fullName,
+                                            role = AppRole.ANGGOTA.name,
+                                            linkedMemberId = member.id,
+                                            active = true
+                                        )
+                                        showAccountDialog = true
+                                    },
+                                    onEdit = {
+                                        editingMember = member
+                                        showFormDialog = true
+                                    },
+                                    onDelete = { viewModel.deleteMember(member.id) }
+                                )
+                            }
+                        }
+                        item { Spacer(Modifier.height(72.dp)) }
+                    }
                 }
-            } else {
-                items(filteredMembers, key = { it.id }) { member ->
-                    MemberCardRow(
-                        member = member,
-                        canEdit = canEdit,
-                        onOpenCard = { cardMember = member },
-                        onEdit = {
-                            editingMember = member
-                            showFormDialog = true
-                        },
-                        onDelete = { viewModel.deleteMember(member.id) }
-                    )
+
+                1 -> {
+                    // MEMBER / STAFF USERNAME & PIN ACCOUNTS TAB
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            SectionHeader(
+                                title = "Daftar Akun Login (Username & PIN)",
+                                subtitle = "Anggota Pramuka masuk aplikasi menggunakan Username & PIN di sini (bukan Akun Google)."
+                            )
+                        }
+                        if (isAdmin) {
+                            item {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
+                                            showAccountDialog = true
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Buat Akun PIN")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { shareAccountsLauncher.launch("Akun_Anggota_${appConfig.appName}.json") },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Ekspor (.json)")
+                                    }
+                                }
+                            }
+                        }
+                        if (staffAccounts.isEmpty()) {
+                            item {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.Key,
+                                    title = "Belum ada akun Username & PIN",
+                                    subtitle = "Admin dapat membuat akun siswa di tab Anggota (ikon kunci) atau lewat tombol Buat Akun PIN."
+                                )
+                            }
+                        } else {
+                            items(staffAccounts, key = { it.id }) { acc ->
+                                val linked = allMembers.firstOrNull { it.id == acc.linkedMemberId }
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(acc.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = "Username: ${acc.username} • PIN: ${acc.pinCode}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = primaryColor,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = linked?.let { "NIA ${it.nia} • ${it.regu}" } ?: if (acc.active) "Status: Aktif" else "Status: Nonaktif",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        RoleBadgePill(acc.appRole)
+                                        if (isAdmin) {
+                                            IconButton(onClick = {
+                                                accountDialogSeed = acc
+                                                showAccountDialog = true
+                                            }) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Akun")
+                                            }
+                                            IconButton(onClick = { viewModel.deleteStaffAccount(acc.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Akun", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(72.dp)) }
+                    }
+                }
+
+                else -> {
+                    // DIGITAL MEMBER CARDS & QR TAB
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            SectionHeader(
+                                title = "Kartu Anggota Digital & QR Code",
+                                subtitle = "Ketuk kartu untuk melihat QR absensi beresolusi penuh"
+                            )
+                        }
+                        if (filteredMembers.isEmpty()) {
+                            item {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.QrCode2,
+                                    title = "Belum ada kartu anggota",
+                                    subtitle = "Tambahkan anggota di tab Anggota agar kartu QR otomatis tersedia."
+                                )
+                            }
+                        } else {
+                            items(filteredMembers, key = { it.id }) { member ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { cardMember = member },
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        QrBitmapImage(
+                                            content = member.qrCode.ifBlank { "${appConfig.appName.uppercase()}:${member.nia}" },
+                                            contentDescription = "QR ${member.fullName}",
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.White)
+                                                .padding(4.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(member.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text("NIA: ${member.nia} • ${member.className}", style = MaterialTheme.typography.bodySmall, color = primaryColor)
+                                            Text("Regu ${member.regu} (${member.roleInRegu})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Icon(Icons.Rounded.QrCode2, contentDescription = "Perbesar QR", tint = primaryColor)
+                                    }
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(72.dp)) }
+                    }
                 }
             }
-            item { Spacer(Modifier.height(72.dp)) }
         }
     }
 
     if (showFormDialog) {
         MemberFormDialog(
             initial = editingMember,
+            reguPutraName = appConfig.reguPutraName,
+            reguPutriName = appConfig.reguPutriName,
+            appPrefix = appConfig.appName.uppercase(),
             onDismiss = { showFormDialog = false },
             onSave = { member ->
                 viewModel.saveMember(member)
                 showFormDialog = false
+            }
+        )
+    }
+
+    if (showAccountDialog) {
+        StaffAccountDialog(
+            initial = accountDialogSeed,
+            members = allMembers,
+            onDismiss = { showAccountDialog = false },
+            onSave = { acc ->
+                viewModel.saveStaffAccount(acc)
+                showAccountDialog = false
             }
         )
     }
@@ -307,11 +550,16 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
 @Composable
 private fun MemberCardRow(
     member: ScoutMember,
+    linkedAccount: StaffAccount?,
     canEdit: Boolean,
+    isAdmin: Boolean,
+    reguPutraName: String,
     onOpenCard: () -> Unit,
+    onManagePin: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -338,19 +586,19 @@ private fun MemberCardRow(
                     modifier = Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(if (member.regu == "Meong Congkok") ScoutRed.copy(alpha = 0.14f) else ScoutGoldContainer),
+                        .background(if (member.regu == reguPutraName) primaryColor.copy(alpha = 0.14f) else ScoutGoldContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = member.fullName.take(2).uppercase(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (member.regu == "Meong Congkok") ScoutRed else ScoutOnGoldContainer
+                        color = if (member.regu == reguPutraName) primaryColor else ScoutOnGoldContainer
                     )
                 }
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = member.fullName,
                     style = MaterialTheme.typography.titleMedium,
@@ -380,11 +628,30 @@ private fun MemberCardRow(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                    if (linkedAccount != null) {
+                        Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = "@${linkedAccount.username}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = primaryColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
 
+            if (isAdmin) {
+                IconButton(onClick = onManagePin) {
+                    Icon(
+                        Icons.Rounded.Key,
+                        contentDescription = "Buat atau Edit Akun PIN",
+                        tint = if (linkedAccount != null) StatusHadir else primaryColor
+                    )
+                }
+            }
             IconButton(onClick = onOpenCard) {
-                Icon(Icons.Rounded.QrCode2, contentDescription = "Kartu Digital & QR", tint = ScoutRed)
+                Icon(Icons.Rounded.QrCode2, contentDescription = "Kartu Digital & QR", tint = primaryColor)
             }
             if (canEdit) {
                 IconButton(onClick = onEdit) {
@@ -403,6 +670,8 @@ private fun DigitalMemberCardDialog(
     member: ScoutMember,
     onDismiss: () -> Unit
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val config = com.example.ui.theme.LocalBaristamaConfig.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Kartu Anggota Digital") },
@@ -410,21 +679,21 @@ private fun DigitalMemberCardDialog(
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = ScoutCream),
-                border = BorderStroke(2.dp, ScoutRed)
+                border = BorderStroke(2.dp, primaryColor)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Brush.horizontalGradient(listOf(ScoutRed, Color(0xFF881313))))
+                            .background(Brush.horizontalGradient(listOf(primaryColor, primaryColor.copy(alpha = 0.78f))))
                             .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             BaristamaEmblem(size = 38.dp)
                             Column {
                                 Text("KARTU TANDA ANGGOTA", style = MaterialTheme.typography.labelSmall, color = ScoutGoldContainer)
-                                Text("Baristama • SDN Kencana Indah 02", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                                Text("Gudep 22.119–22.120 • Kwarran Rancaekek", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                                Text("${config.appName} • ${config.schoolName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Gudep ${config.gudepNumber} • Kwarran ${config.kwarranName}", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
                             }
                         }
                     }
@@ -435,13 +704,13 @@ private fun DigitalMemberCardDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(member.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ScoutInk)
-                        Text("NIA: ${member.nia} • ${member.className}", style = MaterialTheme.typography.bodyMedium, color = ScoutRed, fontWeight = FontWeight.SemiBold)
+                        Text("NIA: ${member.nia} • ${member.className}", style = MaterialTheme.typography.bodyMedium, color = primaryColor, fontWeight = FontWeight.SemiBold)
                         Text("Regu ${member.regu} (${member.roleInRegu})", style = MaterialTheme.typography.bodySmall)
 
                         HorizontalDivider()
 
                         QrBitmapImage(
-                            content = member.qrCode.ifBlank { "BARISTAMA:${member.nia}" },
+                            content = member.qrCode.ifBlank { "${config.appName.uppercase()}:${member.nia}" },
                             contentDescription = "QR Code ${member.fullName}",
                             modifier = Modifier
                                 .size(150.dp)
@@ -450,7 +719,7 @@ private fun DigitalMemberCardDialog(
                                 .padding(8.dp)
                         )
                         Text(
-                            text = member.qrCode.ifBlank { "BARISTAMA:${member.nia}" },
+                            text = member.qrCode.ifBlank { "${config.appName.uppercase()}:${member.nia}" },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -472,10 +741,12 @@ private fun DigitalMemberCardDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MemberFormDialog(
     initial: ScoutMember?,
+    reguPutraName: String,
+    reguPutriName: String,
+    appPrefix: String,
     onDismiss: () -> Unit,
     onSave: (ScoutMember) -> Unit
 ) {
@@ -485,7 +756,7 @@ private fun MemberFormDialog(
     var birthPlace by remember { mutableStateOf(initial?.birthPlace ?: "Bandung") }
     var birthDate by remember { mutableStateOf(initial?.birthDate ?: "2015-05-10") }
     var className by remember { mutableStateOf(initial?.className ?: "Kelas 5") }
-    var regu by remember { mutableStateOf(initial?.regu ?: "Meong Congkok") }
+    var regu by remember { mutableStateOf(initial?.regu ?: reguPutraName) }
     var roleInRegu by remember { mutableStateOf(initial?.roleInRegu ?: "Anggota") }
     var address by remember { mutableStateOf(initial?.address ?: "") }
     var parentName by remember { mutableStateOf(initial?.parentName ?: "") }
@@ -499,6 +770,8 @@ private fun MemberFormDialog(
     ) { uri ->
         uri?.let { photoUri = it.toString() }
     }
+
+    val reguList = listOf(reguPutraName, reguPutriName).distinct()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -530,7 +803,7 @@ private fun MemberFormDialog(
                             selected = gender == g,
                             onClick = {
                                 gender = g
-                                regu = if (g == "Putri") "Bougenville" else "Meong Congkok"
+                                regu = if (g == "Putri") reguPutriName else reguPutraName
                             },
                             label = { Text(g) }
                         )
@@ -538,7 +811,7 @@ private fun MemberFormDialog(
                 }
 
                 SimpleDropdownField("Kelas", className, listOf("Kelas 4", "Kelas 5", "Kelas 6")) { className = it }
-                SimpleDropdownField("Regu", regu, listOf("Meong Congkok", "Bougenville")) { regu = it }
+                SimpleDropdownField("Regu", regu, reguList) { regu = it }
                 SimpleDropdownField("Jabatan", roleInRegu, listOf("Pinru", "Wapinru", "Sekretaris", "Bendahara", "Logistik", "P3K", "Anggota")) { roleInRegu = it }
                 OutlinedTextField(value = birthPlace, onValueChange = { birthPlace = it }, label = { Text("Tempat Lahir") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = birthDate, onValueChange = { birthDate = it }, label = { Text("Tanggal Lahir (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -569,7 +842,7 @@ private fun MemberFormDialog(
                             joinDate = joinDate,
                             status = status,
                             photoUri = photoUri,
-                            qrCode = "BARISTAMA:$cleanNia"
+                            qrCode = "${appPrefix.ifBlank { "BARISTAMA" }}:$cleanNia"
                         )
                     )
                 },

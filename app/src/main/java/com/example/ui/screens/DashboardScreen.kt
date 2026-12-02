@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,19 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.MedicalServices
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TrendingUp
@@ -39,7 +36,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,16 +60,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.Announcement
 import com.example.data.model.AppRole
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.NavMenu
 import com.example.ui.components.AttendanceTrendLineChart
+import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.BaristamaWordmark
 import com.example.ui.components.ChartSeriesItem
 import com.example.ui.components.DonutBreakdownChart
+import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.HorizontalBarChart
+import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatMetricCard
 import com.example.ui.theme.ScoutGold
@@ -92,31 +93,40 @@ fun DashboardScreen(
     onNavigate: (NavMenu) -> Unit
 ) {
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
+    val activePortalName by viewModel.activePortalName.collectAsStateWithLifecycle()
+    val linkedMemberId by viewModel.linkedMemberId.collectAsStateWithLifecycle()
+    val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
+    val primaryColor = MaterialTheme.colorScheme.primary
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val recordsState by viewModel.recordsState.collectAsStateWithLifecycle()
+    val materialsState by viewModel.materialsState.collectAsStateWithLifecycle()
     val agendaState by viewModel.agendaState.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val quizAttemptsState by viewModel.quizAttemptsState.collectAsStateWithLifecycle()
+    val achievementsState by viewModel.achievementsState.collectAsStateWithLifecycle()
 
     val members = (membersState as? UiState.Success)?.data.orEmpty()
     val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
     val records = (recordsState as? UiState.Success)?.data.orEmpty()
+    val materials = (materialsState as? UiState.Success)?.data.orEmpty()
     val agenda = (agendaState as? UiState.Success)?.data.orEmpty()
     val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
     val quizAttempts = (quizAttemptsState as? UiState.Success)?.data.orEmpty()
+    val achievements = (achievementsState as? UiState.Success)?.data.orEmpty()
 
-    var periodFilter by remember { mutableStateOf("Tahun 2026") }
+    var periodTabIndex by remember { mutableIntStateOf(0) } // 0: Semua, 1: Semester, 2: Bulan Ini
     var showAnnouncementDialog by remember { mutableStateOf(false) }
 
-    val filteredSessions = remember(sessions, periodFilter) {
-        when (periodFilter) {
-            "Bulan Ini (Des)" -> sessions.filter { it.date.startsWith("2026-12") }
-            "Bulan Nov" -> sessions.filter { it.date.startsWith("2026-11") }
-            "Semester Ganjil" -> sessions.filter {
-                val month = it.date.drop(5).take(2).toIntOrNull() ?: 0
-                month in 7..12
-            }
+    val isStudent = activeRole == AppRole.ANGGOTA
+    val linkedMember = remember(members, linkedMemberId) {
+        if (linkedMemberId.isBlank()) null else members.firstOrNull { it.id == linkedMemberId }
+    }
+
+    val filteredSessions = remember(sessions, periodTabIndex) {
+        when (periodTabIndex) {
+            1 -> sessions.filter { (it.date.drop(5).take(2).toIntOrNull() ?: 0) in 7..12 }
+            2 -> sessions.filter { it.date.startsWith("2026-12") }
             else -> sessions
         }
     }
@@ -146,7 +156,6 @@ fun DashboardScreen(
     }
     val topAttendanceMember = memberStats.firstOrNull()
     val topQuizMember = quizAttempts.maxByOrNull { it.score }
-
     val nextAgenda = agenda.filter { it.status != "Selesai" }.minByOrNull { it.date }
 
     val monthlyTrend = remember(filteredSessions, filteredRecords) {
@@ -156,14 +165,7 @@ fun DashboardScreen(
             val recs = filteredRecords.filter { it.sessionId in ids }
             val h = recs.count { it.attendanceStatus == AttendanceStatus.HADIR }
             val pct = if (recs.isEmpty()) 0f else (h * 100f / recs.size)
-            val label = when (ym.takeLast(2)) {
-                "09" -> "Sep"
-                "10" -> "Okt"
-                "11" -> "Nov"
-                "12" -> "Des"
-                else -> ym.takeLast(2)
-            }
-            label to pct
+            ym.takeLast(2) to pct
         }
     }
 
@@ -181,24 +183,34 @@ fun DashboardScreen(
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = ScoutRed),
+                colors = CardDefaults.cardColors(containerColor = primaryColor),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_scout_hero),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .matchParentSize(),
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.25f
-                    )
+                    if (appConfig.customHeroBannerUri.isNotBlank()) {
+                        AsyncImage(
+                            model = appConfig.customHeroBannerUri,
+                            contentDescription = null,
+                            modifier = Modifier.matchParentSize(),
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.28f
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_scout_hero),
+                            contentDescription = null,
+                            modifier = Modifier.matchParentSize(),
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.22f
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(ScoutRed.copy(alpha = 0.92f), Color(0xFF7F1D1D).copy(alpha = 0.78f))
+                                    listOf(primaryColor.copy(alpha = 0.94f), primaryColor.copy(alpha = 0.78f))
                                 )
                             )
                             .padding(18.dp),
@@ -206,26 +218,45 @@ fun DashboardScreen(
                     ) {
                         BaristamaWordmark(showTagline = true, lightOnDark = true)
                         Text(
-                            text = "Basis SDN Kencana Indah 02 • Kwarran Rancaekek",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.9f)
+                            text = if (isStudent) {
+                                "Selamat datang, $activePortalName"
+                            } else {
+                                "Basis ${appConfig.schoolName} • Kwarran ${appConfig.kwarranName}"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
+                        if (appConfig.heroBannerNote.isNotBlank()) {
+                            Text(
+                                text = appConfig.heroBannerNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(8.dp)) {
                                 Text(
-                                    text = "Putra: Meong Congkok ($meongCount)",
+                                    text = if (linkedMember != null) {
+                                        "Regu ${linkedMember.regu} • ${linkedMember.className}"
+                                    } else {
+                                        "Putra: ${appConfig.reguPutraName} ($meongCount)"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
                                     color = ScoutOnGoldContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
-                            Surface(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(8.dp)) {
-                                Text(
-                                    text = "Putri: Bougenville ($bougenCount)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                            if (linkedMember == null) {
+                                Surface(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(8.dp)) {
+                                    Text(
+                                        text = "Putri: ${appConfig.reguPutriName} ($bougenCount)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -233,139 +264,217 @@ fun DashboardScreen(
             }
         }
 
-        // Period Filter Chips
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("Tahun 2026", "Semester Ganjil", "Bulan Nov", "Bulan Ini (Des)").forEach { label ->
-                    FilterChip(
-                        selected = periodFilter == label,
-                        onClick = { periodFilter = label },
-                        label = { Text(label) }
+        if (isStudent) {
+            // STUDENT DASHBOARD: ONLY Student-relevant cards!
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val completedMats = materials.count { it.completed }
+                    StatMetricCard(
+                        title = "Pusat Belajar",
+                        value = "$completedMats/${materials.size}",
+                        subtitle = "Materi selesai dipelajari",
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        accentColor = ScoutRed,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onNavigate(NavMenu.LEARNING) }
+                    )
+                    StatMetricCard(
+                        title = "Kuis & Prestasi",
+                        value = "${achievements.size}",
+                        subtitle = "${quizAttempts.size} riwayat kuis",
+                        icon = Icons.Rounded.Quiz,
+                        accentColor = ScoutGold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onNavigate(NavMenu.QUIZ) }
                     )
                 }
             }
-        }
 
-        // Member Statistics Grid
-        item {
-            SectionHeader(
-                title = "Statistik Keanggotaan",
-                subtitle = "Per kelas: ${classGroups.entries.joinToString(" • ") { "${it.key} (${it.value.size})" }}"
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StatMetricCard(
-                    title = "Total Anggota",
-                    value = "$totalMembers",
-                    subtitle = "$putraCount Putra • $putriCount Putri",
-                    icon = Icons.Rounded.Groups,
-                    accentColor = ScoutRed,
-                    modifier = Modifier.weight(1f)
-                )
-                StatMetricCard(
-                    title = "Rata-rata Hadir",
-                    value = "${avgPct.toInt()}%",
-                    subtitle = "${filteredSessions.size} Pertemuan latihan",
-                    icon = Icons.Rounded.TrendingUp,
-                    accentColor = StatusHadir,
-                    modifier = Modifier.weight(1f)
+            if (linkedMember != null) {
+                val ownStat = memberStats.firstOrNull { it.member.id == linkedMember.id }
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SectionHeader("Kehadiran Saya", "${linkedMember.nia} • ${linkedMember.roleInRegu}")
+                            Text(
+                                text = ownStat?.let {
+                                    "Hadir ${it.hadir} dari ${it.totalMeetings} latihan (${it.percentage.toInt()}% • ${it.categoryLabel})"
+                                } ?: "Belum ada catatan latihan.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = StatusHadir,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // ADMIN / PEMBINA DASHBOARD
+            item {
+                BaristamaSegmentedTabs(
+                    tabs = listOf(
+                        PillTabItem("Semua"),
+                        PillTabItem("Semester"),
+                        PillTabItem("Bulan Ini")
+                    ),
+                    selectedIndex = periodTabIndex,
+                    onSelect = { periodTabIndex = it }
                 )
             }
-        }
 
-        // Attendance Today Stats
-        item {
-            SectionHeader(
-                title = "Rekap Latihan Terakhir",
-                subtitle = latestSession?.let { "${it.date} — ${it.topic}" } ?: "Belum ada sesi latihan",
-                trailing = {
-                    if (activeRole != AppRole.ANGGOTA) {
+            item {
+                SectionHeader(
+                    title = "Statistik Keanggotaan",
+                    subtitle = if (classGroups.isEmpty()) {
+                        "Belum ada anggota terdaftar. Tambah di menu Data Anggota."
+                    } else {
+                        "Per kelas: ${classGroups.entries.joinToString(" • ") { "${it.key} (${it.value.size})" }}"
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StatMetricCard(
+                        title = "Total Anggota",
+                        value = "$totalMembers",
+                        subtitle = "$putraCount Putra • $putriCount Putri",
+                        icon = Icons.Rounded.Groups,
+                        accentColor = ScoutRed,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatMetricCard(
+                        title = "Rata-rata Hadir",
+                        value = "${avgPct.toInt()}%",
+                        subtitle = "${filteredSessions.size} Pertemuan latihan",
+                        icon = Icons.Rounded.TrendingUp,
+                        accentColor = StatusHadir,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item {
+                SectionHeader(
+                    title = "Rekap Latihan Terakhir",
+                    subtitle = latestSession?.let { "${it.date} — ${it.topic}" } ?: "Belum ada sesi absensi latihan",
+                    trailing = {
                         TextButton(onClick = { onNavigate(NavMenu.ATTENDANCE) }) {
                             Text("Isi Absensi")
                         }
                     }
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MiniStatusBox("Hadir", todayHadir, StatusHadir, Modifier.weight(1f))
+                    MiniStatusBox("Izin", todayIzin, StatusIzin, Modifier.weight(1f))
+                    MiniStatusBox("Sakit", todaySakit, StatusSakit, Modifier.weight(1f))
+                    MiniStatusBox("Alpa", todayAlpa, StatusAlpa, Modifier.weight(1f))
                 }
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MiniStatusBox("Hadir", todayHadir, StatusHadir, Modifier.weight(1f))
-                MiniStatusBox("Izin", todayIzin, StatusIzin, Modifier.weight(1f))
-                MiniStatusBox("Sakit", todaySakit, StatusSakit, Modifier.weight(1f))
-                MiniStatusBox("Alpa", todayAlpa, StatusAlpa, Modifier.weight(1f))
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = ScoutGold, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Kehadiran Tertinggi", style = MaterialTheme.typography.labelMedium)
+                            }
+                            Text(
+                                text = topAttendanceMember?.member?.fullName ?: "Belum ada data",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = topAttendanceMember?.let { "${it.percentage.toInt()}% • ${it.member.regu}" } ?: "Catat absensi dulu",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusHadir
+                            )
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = ScoutRed, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Skor Kuis Tertinggi", style = MaterialTheme.typography.labelMedium)
+                            }
+                            Text(
+                                text = topQuizMember?.participantName ?: "Belum ada peserta",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = topQuizMember?.let { "Skor ${it.score} • ${it.category}" } ?: "Belum ada riwayat kuis",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ScoutGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (monthlyTrend.isNotEmpty() || members.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader("Komposisi & Perkembangan Kehadiran", "Gudep 22.119 (Putra) & 22.120 (Putri)")
+                            if (monthlyTrend.isNotEmpty()) {
+                                AttendanceTrendLineChart(points = monthlyTrend)
+                            }
+                            DonutBreakdownChart(
+                                items = listOf(
+                                    ChartSeriesItem("Meong Congkok", meongCount.toFloat(), ScoutRed),
+                                    ChartSeriesItem("Bougenville", bougenCount.toFloat(), ScoutGold)
+                                ),
+                                centerLabel = "Anggota",
+                                centerValue = "$totalMembers"
+                            )
+                            HorizontalBarChart(
+                                items = listOf(
+                                    ChartSeriesItem("Kehadiran Meong Congkok", meongAvg, ScoutRed),
+                                    ChartSeriesItem("Kehadiran Bougenville", bougenAvg, ScoutGold)
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // Highlights: Top Member, Next Training, Nearest Agenda
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Card(
-                    modifier = Modifier.weight(1f),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Star, contentDescription = null, tint = ScoutGold, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Kehadiran Tertinggi", style = MaterialTheme.typography.labelMedium)
-                        }
-                        Text(
-                            text = topAttendanceMember?.member?.fullName ?: "-",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = topAttendanceMember?.let { "${it.percentage.toInt()}% • ${it.member.regu}" } ?: "Belum ada data",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusHadir
-                        )
-                    }
-                }
-                Card(
-                    modifier = Modifier.weight(1f),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = ScoutRed, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Anggota Paling Aktif", style = MaterialTheme.typography.labelMedium)
-                        }
-                        Text(
-                            text = topQuizMember?.participantName ?: (topAttendanceMember?.member?.fullName ?: "-"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = topQuizMember?.let { "Skor Kuis ${it.score} • ${it.category}" } ?: "Aktif latihan",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ScoutGold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Next Training & Agenda
+        // Next Training & Agenda (Visible to both Admin & Students)
         item {
             Card(
                 modifier = Modifier
@@ -391,12 +500,12 @@ fun DashboardScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Jadwal Latihan & Agenda Terdekat", style = MaterialTheme.typography.labelSmall, color = ScoutRed)
                         Text(
-                            text = nextAgenda?.title ?: "Latihan Rutin Jumat Pramuka",
+                            text = nextAgenda?.title ?: "Belum ada agenda terjadwal",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = nextAgenda?.let { "${it.date} • ${it.time} • ${it.location}" } ?: "Setiap Jumat 14:00 WIB",
+                            text = nextAgenda?.let { "${it.date} • ${it.time} • ${it.location}" } ?: "Ketuk untuk melihat kalender kegiatan",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -405,80 +514,44 @@ fun DashboardScreen(
             }
         }
 
-        // Charts: Monthly Trend & Regu Composition + Comparison
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeader("Grafik Perkembangan Kehadiran", "Persentase kehadiran per bulan")
-                    AttendanceTrendLineChart(points = monthlyTrend)
-                }
-            }
-        }
-
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    SectionHeader("Komposisi & Perbandingan Regu", "Gudep 22.119 (Putra) & 22.120 (Putri)")
-                    DonutBreakdownChart(
-                        items = listOf(
-                            ChartSeriesItem("Meong Congkok", meongCount.toFloat(), ScoutRed),
-                            ChartSeriesItem("Bougenville", bougenCount.toFloat(), ScoutGold)
-                        ),
-                        centerLabel = "Anggota",
-                        centerValue = "$totalMembers"
-                    )
-                    HorizontalBarChart(
-                        items = listOf(
-                            ChartSeriesItem("Kehadiran Meong Congkok", meongAvg, ScoutRed),
-                            ChartSeriesItem("Kehadiran Bougenville", bougenAvg, ScoutGold)
+        // Mini Activity Calendar
+        if (agenda.isNotEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionHeader(
+                            title = "Agenda Kegiatan Mendatang",
+                            trailing = {
+                                TextButton(onClick = { onNavigate(NavMenu.AGENDA) }) {
+                                    Text("Lihat Semua")
+                                }
+                            }
                         )
-                    )
-                }
-            }
-        }
-
-        // Mini Activity Calendar & Recent Activity
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Kalender & Aktivitas Terbaru",
-                        trailing = {
-                            TextButton(onClick = { onNavigate(NavMenu.AGENDA) }) {
-                                Text("Lihat Semua")
-                            }
-                        }
-                    )
-                    agenda.sortedBy { it.date }.take(4).forEach { ev ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                color = ScoutGoldContainer,
-                                shape = RoundedCornerShape(8.dp)
+                        agenda.sortedBy { it.date }.take(4).forEach { ev ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = ev.date.takeLast(5),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ScoutOnGoldContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ev.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text("${ev.category} • ${ev.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Surface(
+                                    color = ScoutGoldContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = ev.date.takeLast(5),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ScoutOnGoldContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ev.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("${ev.category} • ${ev.status}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -496,34 +569,42 @@ fun DashboardScreen(
                     SectionHeader(
                         title = "Pengumuman Pembina",
                         trailing = {
-                            if (activeRole != AppRole.ANGGOTA) {
+                            if (!isStudent) {
                                 IconButton(onClick = { showAnnouncementDialog = true }) {
                                     Icon(Icons.Rounded.Add, contentDescription = "Tambah Pengumuman", tint = ScoutRed)
                                 }
                             }
                         }
                     )
-                    announcements.forEach { ann ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    if (announcements.isEmpty()) {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.Event,
+                            title = "Belum ada pengumuman",
+                            subtitle = if (isStudent) "Pengumuman dari Pembina akan tampil di sini." else "Ketuk tombol + untuk menerbitkan pengumuman baru."
+                        )
+                    } else {
+                        announcements.forEach { ann ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.Campaign, contentDescription = null, tint = ScoutRed)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(ann.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(ann.body, style = MaterialTheme.typography.bodySmall)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text("${ann.author} • ${ann.date}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (activeRole != AppRole.ANGGOTA) {
-                                    IconButton(onClick = { viewModel.deleteAnnouncement(ann.id) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus pengumuman", modifier = Modifier.size(18.dp))
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Campaign, contentDescription = null, tint = ScoutRed)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(ann.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(ann.body, style = MaterialTheme.typography.bodySmall)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("${ann.author} • ${ann.date}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (!isStudent) {
+                                        IconButton(onClick = { viewModel.deleteAnnouncement(ann.id) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Hapus pengumuman", modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }

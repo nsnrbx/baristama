@@ -22,8 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,14 +59,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppRole
 import com.example.data.model.MemberAssessment
+import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.ChartSeriesItem
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.HorizontalBarChart
+import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.ScoutRed
 import com.example.ui.theme.StatusHadir
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
@@ -91,22 +95,38 @@ fun rubricLabel(score: Long): String = when (score.toInt()) {
 fun AssessmentScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
+    val linkedMemberId by viewModel.linkedMemberId.collectAsStateWithLifecycle()
+    val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
     val assessmentsState by viewModel.assessmentsState.collectAsStateWithLifecycle()
 
     val members = (membersState as? UiState.Success)?.data.orEmpty()
     val memberMap = members.associateBy { it.id }
-    val assessments = (assessmentsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
+    val allAssessments = (assessmentsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
 
+    val isStudent = activeRole == AppRole.ANGGOTA || viewModel.isMemberPinSession
+    val canEdit = !isStudent
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    // Strict Student Scoping: Students ONLY see their own linked member assessments
+    val visibleAssessments = remember(allAssessments, isStudent, linkedMemberId) {
+        if (isStudent) {
+            if (linkedMemberId.isBlank()) emptyList()
+            else allAssessments.filter { it.memberId == linkedMemberId }
+        } else {
+            allAssessments
+        }
+    }
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Daftar Nilai, 1: Rekap Grafik (Admin/Pembina only)
     var showCreateDialog by remember { mutableStateOf(false) }
-    val canEdit = activeRole != AppRole.ANGGOTA
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri: Uri? ->
         uri?.let {
             val headers = listOf("Anggota", "Periode", "Karakter", "Pengetahuan", "Keterampilan", "Rata-rata")
-            val rows = assessments.map { a ->
+            val rows = visibleAssessments.map { a ->
                 val name = memberMap[a.memberId]?.fullName ?: a.memberId
                 val k = a.characterScores.values.let { v -> if (v.isEmpty()) 0.0 else v.average() }
                 val p = a.knowledgeScores.values.let { v -> if (v.isEmpty()) 0.0 else v.average() }
@@ -116,8 +136,8 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
             ExportUtils.writePdfReport(
                 context = context,
                 uri = it,
-                title = "Laporan Perkembangan Anggota Baristama",
-                subtitle = "Skala 1-4 • SDN Kencana Indah 02 • Gudep 22.119-22.120",
+                title = "Laporan Perkembangan Anggota ${appConfig.appName}",
+                subtitle = "Skala 1-4 • ${appConfig.schoolName} • Gudep ${appConfig.gudepNumber}",
                 headers = headers,
                 rows = rows
             )
@@ -131,7 +151,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
             if (canEdit && members.isNotEmpty()) {
                 FloatingActionButton(
                     onClick = { showCreateDialog = true },
-                    containerColor = ScoutRed,
+                    containerColor = primaryColor,
                     contentColor = Color.White
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Tambah Penilaian")
@@ -139,99 +159,164 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
             }
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(innerPadding)
         ) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            if (canEdit) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionHeader(
-                            title = "Penilaian & Perkembangan",
-                            subtitle = "Skala 1: Perlu Bimbingan • 2: Mulai Berkembang • 3: Berkembang Sesuai Harapan • 4: Sangat Berkembang"
-                        )
-                        OutlinedButton(
-                            onClick = { exportPdfLauncher.launch("Perkembangan_Anggota_Baristama.pdf") },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Unduh Laporan Perkembangan PDF")
-                        }
-                    }
-                }
-            }
-
-            if (assessments.isEmpty()) {
-                item {
-                    EmptyStatePanel(
-                        icon = Icons.Rounded.Badge,
-                        title = "Belum ada catatan penilaian",
-                        subtitle = "Pembina dapat menambahkan penilaian karakter, pengetahuan, dan keterampilan."
+                    BaristamaSegmentedTabs(
+                        tabs = listOf(
+                            PillTabItem("Daftar Nilai (${visibleAssessments.size})", Icons.Rounded.ListAlt, "assessment_tab_list"),
+                            PillTabItem("Rekap Grafik", Icons.Rounded.Assessment, "assessment_tab_summary")
+                        ),
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
-            } else {
-                items(assessments, key = { it.id }) { a ->
-                    val member = memberMap[a.memberId]
-                    val charAvg = a.characterScores.values.let { if (it.isEmpty()) 0f else it.average().toFloat() }
-                    val knowAvg = a.knowledgeScores.values.let { if (it.isEmpty()) 0f else it.average().toFloat() }
-                    val skillAvg = a.skillScores.values.let { if (it.isEmpty()) 0f else it.average().toFloat() }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
 
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(member?.fullName ?: "Anggota", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("${a.periodLabel} • ${a.date} • ${a.evaluatorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(
+                                title = if (isStudent) "Penilaian & Perkembangan Saya" else "Penilaian & Perkembangan Anggota",
+                                subtitle = "Skala 1: Perlu Bimbingan • 2: Mulai Berkembang • 3: Berkembang Sesuai Harapan • 4: Sangat Berkembang"
+                            )
+                            if (canEdit) {
+                                OutlinedButton(
+                                    onClick = { exportPdfLauncher.launch("Perkembangan_Anggota_${appConfig.appName}.pdf") },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Unduh Laporan Perkembangan PDF")
                                 }
-                                Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(8.dp)) {
-                                    Text(
-                                        text = "Skor ${"%.2f".format(a.averageScore)}/4",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ScoutOnGoldContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            }
+                        }
+                    }
+                }
+
+                if (canEdit && selectedTab == 1) {
+                    if (visibleAssessments.isEmpty()) {
+                        item {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.Assessment,
+                                title = "Belum ada rekap penilaian",
+                                subtitle = "Tambahkan penilaian anggota terlebih dahulu untuk melihat grafik rata-rata."
+                            )
+                        }
+                    } else {
+                        val charAll = visibleAssessments.flatMap { it.characterScores.values }.let { if (it.isEmpty()) 0f else it.average().toFloat() }
+                        val knowAll = visibleAssessments.flatMap { it.knowledgeScores.values }.let { if (it.isEmpty()) 0f else it.average().toFloat() }
+                        val skillAll = visibleAssessments.flatMap { it.skillScores.values }.let { if (it.isEmpty()) 0f else it.average().toFloat() }
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionHeader("Rata-Rata Seluruh Anggota", "Berdasarkan ${visibleAssessments.size} catatan evaluasi")
+                                    HorizontalBarChart(
+                                        items = listOf(
+                                            ChartSeriesItem("Karakter (${"%.2f".format(charAll)}/4)", charAll * 25f, primaryColor),
+                                            ChartSeriesItem("Pengetahuan (${"%.2f".format(knowAll)}/4)", knowAll * 25f, ScoutGold),
+                                            ChartSeriesItem("Keterampilan (${"%.2f".format(skillAll)}/4)", skillAll * 25f, StatusHadir)
+                                        )
                                     )
                                 }
                             }
-
-                            HorizontalBarChart(
-                                items = listOf(
-                                    ChartSeriesItem("Karakter (${"%.1f".format(charAvg)})", charAvg * 25f, ScoutRed),
-                                    ChartSeriesItem("Pengetahuan (${"%.1f".format(knowAvg)})", knowAvg * 25f, ScoutGold),
-                                    ChartSeriesItem("Keterampilan (${"%.1f".format(skillAvg)})", skillAvg * 25f, StatusHadir)
-                                )
+                        }
+                    }
+                } else {
+                    if (visibleAssessments.isEmpty()) {
+                        item {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.Badge,
+                                title = if (isStudent && linkedMemberId.isBlank()) {
+                                    "Akun Anda belum terhubung ke data anggota"
+                                } else {
+                                    "Belum ada catatan penilaian"
+                                },
+                                subtitle = if (isStudent) {
+                                    "Nilai karakter, pengetahuan, dan keterampilan dari Pembina akan tampil di halaman ini."
+                                } else {
+                                    "Pembina dapat menambahkan penilaian karakter, pengetahuan, dan keterampilan."
+                                }
                             )
+                        }
+                    } else {
+                        items(visibleAssessments, key = { it.id }) { a ->
+                            val member = memberMap[a.memberId]
+                            val charAvg = a.characterScores.values.let { if (it.isEmpty()) 0f else it.average().toFloat() }
+                            val knowAvg = a.knowledgeScores.values.let { if (it.isEmpty()) 0f else it.average().toFloat() }
+                            val skillAvg = a.skillScores.values.let { if (it.isEmpty()) 0f else it.average().toFloat() }
 
-                            if (a.coachNotes.isNotBlank()) {
-                                HorizontalDivider()
-                                Text("Catatan Pembina: ${a.coachNotes}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (canEdit) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    IconButton(onClick = { viewModel.deleteAssessment(a.id) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus Penilaian", tint = MaterialTheme.colorScheme.error)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(member?.fullName ?: "Anggota", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text("${a.periodLabel} • ${a.date} • ${a.evaluatorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(8.dp)) {
+                                            Text(
+                                                text = "Skor ${"%.2f".format(a.averageScore)}/4",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ScoutOnGoldContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalBarChart(
+                                        items = listOf(
+                                            ChartSeriesItem("Karakter (${"%.1f".format(charAvg)})", charAvg * 25f, primaryColor),
+                                            ChartSeriesItem("Pengetahuan (${"%.1f".format(knowAvg)})", knowAvg * 25f, ScoutGold),
+                                            ChartSeriesItem("Keterampilan (${"%.1f".format(skillAvg)})", skillAvg * 25f, StatusHadir)
+                                        )
+                                    )
+
+                                    if (a.coachNotes.isNotBlank()) {
+                                        HorizontalDivider()
+                                        Text("Catatan Pembina: ${a.coachNotes}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (canEdit) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                            IconButton(onClick = { viewModel.deleteAssessment(a.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Penilaian", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                item { Spacer(Modifier.height(72.dp)) }
             }
-            item { Spacer(Modifier.height(72.dp)) }
         }
     }
 
@@ -260,7 +345,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
                     }
                     OutlinedTextField(value = periodLabel, onValueChange = { periodLabel = it }, label = { Text("Periode Penilaian") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
-                    Text("Aspek Karakter (1-4)", style = MaterialTheme.typography.titleSmall, color = ScoutRed)
+                    Text("Aspek Karakter (1-4)", style = MaterialTheme.typography.titleSmall, color = primaryColor)
                     characterAspects.forEach { asp ->
                         ScoreRow(asp, charScores[asp] ?: 3L) { charScores[asp] = it }
                     }

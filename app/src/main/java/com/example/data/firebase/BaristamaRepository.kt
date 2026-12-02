@@ -7,6 +7,7 @@ import com.example.data.model.AgendaEvent
 import com.example.data.model.Announcement
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
+import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.GalleryPhoto
 import com.example.data.model.InventoryItem
 import com.example.data.model.InventoryTransaction
@@ -127,6 +128,29 @@ class BaristamaRepository(
     fun observeAnnouncements(uid: String): Flow<List<Announcement>> =
         observeSubcollection(uid, "announcements", Announcement::class.java)
 
+    fun observeAppConfig(uid: String): Flow<List<BaristamaAppConfig>> =
+        observeSubcollection(uid, "appConfig", BaristamaAppConfig::class.java)
+
+    suspend fun saveAppConfig(config: BaristamaAppConfig): Result<Unit> {
+        val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/appConfig/main"
+        return try {
+            val uid = requireUserId()
+            val ref = userDoc(uid).collection("appConfig").document("main")
+            val exists = ref.get().await().exists()
+            if (!exists) {
+                ref.set(config.toSaveMap(uid)).await()
+            } else {
+                ref.update(config.toUpdateMap()).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun ensureWorkspaceSeeded(
         uid: String,
         displayName: String,
@@ -139,6 +163,7 @@ class BaristamaRepository(
             val snap = userDoc(uid).get().await()
             val workspace = snap.toObject(UserWorkspace::class.java)
             if (workspace != null && workspace.workspaceInitialized) {
+                purgeLegacyDemoRecordsIfPresent(uid)
                 return Result.success(Unit)
             }
             seedAllDemoData(uid, displayName, email)
@@ -147,6 +172,33 @@ class BaristamaRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun purgeLegacyDemoRecordsIfPresent(uid: String) {
+        val hasOldMember = userDoc(uid).collection("members").document("mem_01").get().await().exists()
+        val hasOldStaff = userDoc(uid).collection("staffAccounts").document("staff_pembina_1").get().await().exists()
+        val hasOldStaffAdmin = userDoc(uid).collection("staffAccounts").document("staff_admin").get().await().exists()
+        if (!hasOldMember && !hasOldStaff && !hasOldStaffAdmin) return
+
+        val deletes = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+        BaristamaSeedData.LEGACY_DEMO_IDS.forEach { (col, ids) ->
+            ids.forEach { id -> deletes += userDoc(uid).collection(col).document(id) }
+        }
+        deletes.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
+        }
+
+        // Clean fictitious author names on seeded curriculum materials
+        val matOps = BaristamaSeedData.learningMaterials()
+        matOps.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (id, mat) ->
+                batch.set(userDoc(uid).collection("learningMaterials").document(id), mat.toCreateMap(uid))
+            }
+            batch.commit().await()
         }
     }
 
@@ -187,7 +239,7 @@ class BaristamaRepository(
         displayName: String,
         email: String
     ): Result<Unit> {
-        val safeName = displayName.trim().ifBlank { "Pembina Baristama" }.take(120)
+        val safeName = displayName.trim().ifBlank { "Admin Baristama" }.take(120)
         val safeEmail = email.trim().take(200)
         val workspacePayload = buildMap<String, Any> {
             put("userId", uid)
@@ -210,48 +262,13 @@ class BaristamaRepository(
             ).await()
         }
 
+        // Only seed clean official curriculum & quiz bank (no fictitious names/data)
         val operations = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
-        BaristamaSeedData.staffAccounts().forEach { (id, item) ->
-            operations += userDoc(uid).collection("staffAccounts").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.members().forEach { (id, item) ->
-            operations += userDoc(uid).collection("members").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.sessions().forEach { (id, item) ->
-            operations += userDoc(uid).collection("attendanceSessions").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.attendanceRecords().forEach { (id, item) ->
-            operations += userDoc(uid).collection("attendanceRecords").document(id) to item.toCreateMap(uid)
-        }
         BaristamaSeedData.learningMaterials().forEach { (id, item) ->
             operations += userDoc(uid).collection("learningMaterials").document(id) to item.toCreateMap(uid)
         }
         BaristamaSeedData.quizQuestions().forEach { (id, item) ->
             operations += userDoc(uid).collection("quizQuestions").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.quizAttempts().forEach { (id, item) ->
-            operations += userDoc(uid).collection("quizAttempts").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.agendaEvents().forEach { (id, item) ->
-            operations += userDoc(uid).collection("agendaEvents").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.assessments().forEach { (id, item) ->
-            operations += userDoc(uid).collection("assessments").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.achievements().forEach { (id, item) ->
-            operations += userDoc(uid).collection("achievements").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.inventoryItems().forEach { (id, item) ->
-            operations += userDoc(uid).collection("inventoryItems").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.inventoryTransactions().forEach { (id, item) ->
-            operations += userDoc(uid).collection("inventoryTransactions").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.galleryPhotos().forEach { (id, item) ->
-            operations += userDoc(uid).collection("galleryPhotos").document(id) to item.toCreateMap(uid)
-        }
-        BaristamaSeedData.announcements().forEach { (id, item) ->
-            operations += userDoc(uid).collection("announcements").document(id) to item.toCreateMap(uid)
         }
 
         operations.chunked(350).forEach { chunk ->
@@ -443,8 +460,14 @@ class BaristamaRepository(
     suspend fun saveQuizQuestion(question: QuizQuestion): Result<Unit> {
         require(question.prompt.trim().length >= 2) { "Pertanyaan wajib diisi" }
         require(question.correctAnswer.trim().isNotBlank()) { "Jawaban benar wajib diisi" }
-        return createDoc("quizQuestions", { uid -> question.toCreateMap(uid) }).map { }
+        return if (question.id.isBlank()) {
+            createDoc("quizQuestions", { uid -> question.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("quizQuestions", question.id, question.toUpdateMap())
+        }
     }
+
+    suspend fun deleteQuizQuestion(id: String): Result<Unit> = deleteDoc("quizQuestions", id)
 
     suspend fun saveQuizAttempt(attempt: QuizAttempt): Result<Unit> =
         createDoc("quizAttempts", { uid -> attempt.toCreateMap(uid) }).map { }

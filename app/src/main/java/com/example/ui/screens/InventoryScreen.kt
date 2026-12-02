@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -45,8 +46,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,12 +65,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppRole
 import com.example.data.model.InventoryItem
+import com.example.ui.components.BaristamaScrollableTabs
+import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatMetricCard
+import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGold
-import com.example.ui.theme.ScoutRed
-import com.example.ui.theme.ScoutRedContainer
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.theme.StatusIzin
@@ -94,7 +95,28 @@ private val INVENTORY_CONDITIONS = listOf("Baik", "Perlu Perawatan", "Rusak Ring
 @Composable
 fun InventoryScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
+    val appConfig = LocalBaristamaConfig.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
+
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
+    if (!canEdit) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            EmptyStatePanel(
+                icon = Icons.Rounded.Lock,
+                title = "Fitur Khusus Admin & Pembina",
+                subtitle = "Pengelolaan inventaris dan peminjaman perlengkapan gudep hanya dapat diakses oleh Admin dan Pembina."
+            )
+        }
+        return
+    }
+
     val inventoryState by viewModel.inventoryState.collectAsStateWithLifecycle()
     val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
 
@@ -107,7 +129,6 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
     var showFormDialog by remember { mutableStateOf(false) }
     var txTargetItem by remember { mutableStateOf<InventoryItem?>(null) }
 
-    val canEdit = activeRole != AppRole.ANGGOTA
     val filteredItems = remember(items, selectedCategory) {
         if (selectedCategory == "Semua") items else items.filter { it.category == selectedCategory }
     }
@@ -121,8 +142,8 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
             ExportUtils.writePdfReport(
                 context = context,
                 uri = it,
-                title = "Laporan Inventaris Perlengkapan Baristama",
-                subtitle = "SDN Kencana Indah 02 • Gudep 22.119-22.120",
+                title = "Laporan Inventaris Perlengkapan ${appConfig.appName}",
+                subtitle = "${appConfig.schoolName} • Gudep ${appConfig.gudepNumber}",
                 headers = listOf("Nama Barang", "Kategori", "Total", "Tersedia", "Kondisi", "Lokasi"),
                 rows = filteredItems.map { item ->
                     listOf(
@@ -163,14 +184,15 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            if (canEdit && selectedTab == 0) {
+            if (selectedTab == 0) {
                 FloatingActionButton(
                     onClick = {
                         editingItem = null
                         showFormDialog = true
                     },
-                    containerColor = ScoutRed,
+                    containerColor = primaryColor,
                     contentColor = Color.White,
                     modifier = Modifier.testTag("add_inventory_fab")
                 ) {
@@ -184,32 +206,25 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Daftar Barang (${items.size})") },
-                    icon = { Icon(Icons.Rounded.Inventory2, contentDescription = null) },
-                    modifier = Modifier.testTag("inventory_items_tab")
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Riwayat Transaksi (${transactions.size})") },
-                    icon = { Icon(Icons.Rounded.History, contentDescription = null) },
-                    modifier = Modifier.testTag("inventory_history_tab")
-                )
-            }
+            BaristamaSegmentedTabs(
+                tabs = listOf(
+                    PillTabItem("Barang (${items.size})", Icons.Rounded.Inventory2, "inventory_items_tab"),
+                    PillTabItem("Transaksi (${transactions.size})", Icons.Rounded.History, "inventory_history_tab")
+                ),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     SectionHeader(
                         title = "Inventaris Perlengkapan Pramuka",
-                        subtitle = "Gudang & Logistik Baristama SDN Kencana Indah 02"
+                        subtitle = "Gudang & Logistik ${appConfig.appName} ${appConfig.schoolName}"
                     )
                 }
 
@@ -220,7 +235,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                             value = "$totalUnits",
                             subtitle = "${items.size} jenis barang",
                             icon = Icons.Rounded.Inventory2,
-                            accentColor = ScoutRed,
+                            accentColor = primaryColor,
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricCard(
@@ -236,21 +251,17 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
 
                 if (selectedTab == 0) {
                     item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(INVENTORY_CATEGORIES) { cat ->
-                                FilterChip(
-                                    selected = selectedCategory == cat,
-                                    onClick = { selectedCategory = cat },
-                                    label = { Text(cat) }
-                                )
-                            }
-                        }
+                        BaristamaScrollableTabs(
+                            tabs = INVENTORY_CATEGORIES.map { PillTabItem(it) },
+                            selectedIndex = INVENTORY_CATEGORIES.indexOf(selectedCategory).coerceAtLeast(0),
+                            onSelect = { selectedCategory = INVENTORY_CATEGORIES[it] }
+                        )
                     }
 
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { pdfLauncher.launch("Inventaris_Baristama.pdf") },
+                                onClick = { pdfLauncher.launch("Inventaris_${appConfig.appName}.pdf") },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -258,7 +269,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                 Text("Ekspor PDF")
                             }
                             OutlinedButton(
-                                onClick = { csvLauncher.launch("Inventaris_Baristama.csv") },
+                                onClick = { csvLauncher.launch("Inventaris_${appConfig.appName}.csv") },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -296,12 +307,12 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Surface(color = ScoutRedContainer, shape = RoundedCornerShape(8.dp)) {
+                                        Surface(color = primaryContainer, shape = RoundedCornerShape(8.dp)) {
                                             Text(
                                                 text = item.category,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = ScoutRed,
+                                                color = primaryColor,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -329,7 +340,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                             text = "Tersedia ${item.availableQty} / ${item.quantity} unit",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = ScoutRed
+                                            color = primaryColor
                                         )
                                         Text(
                                             text = item.storageLocation,
@@ -341,7 +352,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                     LinearProgressIndicator(
                                         progress = { availRatio },
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = ScoutRed,
+                                        color = primaryColor,
                                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
 
@@ -356,30 +367,28 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                         )
                                     }
 
-                                    if (canEdit) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { txTargetItem = item },
+                                            modifier = Modifier.testTag("inventory_tx_btn_${item.id}")
                                         ) {
-                                            OutlinedButton(
-                                                onClick = { txTargetItem = item },
-                                                modifier = Modifier.testTag("inventory_tx_btn_${item.id}")
-                                            ) {
-                                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Catat Masuk / Pinjam")
+                                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Catat Masuk / Pinjam")
+                                        }
+                                        Row {
+                                            IconButton(onClick = {
+                                                editingItem = item
+                                                showFormDialog = true
+                                            }) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Barang")
                                             }
-                                            Row {
-                                                IconButton(onClick = {
-                                                    editingItem = item
-                                                    showFormDialog = true
-                                                }) {
-                                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Barang")
-                                                }
-                                                IconButton(onClick = { viewModel.deleteInventoryItem(item.id) }) {
-                                                    Icon(Icons.Rounded.Delete, contentDescription = "Hapus Barang", tint = MaterialTheme.colorScheme.error)
-                                                }
+                                            IconButton(onClick = { viewModel.deleteInventoryItem(item.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Barang", tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
                                     }
@@ -402,7 +411,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                 "MASUK" -> Triple(StatusHadirContainer, StatusHadir, "Barang Masuk")
                                 "KEMBALI" -> Triple(StatusHadirContainer, StatusHadir, "Pengembalian")
                                 "PINJAM" -> Triple(StatusIzinContainer, StatusIzin, "Peminjaman")
-                                else -> Triple(ScoutRedContainer, ScoutRed, "Barang Keluar")
+                                else -> Triple(primaryContainer, primaryColor, "Barang Keluar")
                             }
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
