@@ -74,11 +74,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.data.model.AppRole
 import com.example.data.model.AppThemeMode
 import com.example.data.model.AppThemePalette
@@ -88,9 +90,11 @@ import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.BaristamaWordmark
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
 import com.example.ui.components.SectionHeader
+import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.ScoutRed
@@ -191,14 +195,25 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(primaryColor.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = primaryColor)
+                                if (!linkedMember?.photoUri.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = linkedMember?.photoUri,
+                                        contentDescription = "Foto ${linkedMember?.fullName ?: activePortalName}",
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(primaryColor.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Person, contentDescription = null, tint = primaryColor)
+                                    }
                                 }
                                 Column {
                                     Text(activePortalName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -227,7 +242,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .padding(16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -238,13 +253,54 @@ fun SettingsScreen(
                                 Text("Kartu Anggota Digital & QR Absensi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             }
                             HorizontalDivider()
-                            Text(linkedMember.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                "NIA: ${linkedMember.nia} • Regu ${linkedMember.regu} (${linkedMember.roleInRegu})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = primaryColor,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.5.dp, ScoutGold),
+                                    modifier = Modifier.size(74.dp)
+                                ) {
+                                    if (linkedMember.photoUri.isNotBlank()) {
+                                        AsyncImage(
+                                            model = linkedMember.photoUri,
+                                            contentDescription = "Foto ${linkedMember.fullName}",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(primaryColor.copy(alpha = 0.12f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = linkedMember.fullName.trim().take(2).uppercase(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryColor
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(linkedMember.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "NIA: ${linkedMember.nia} • ${linkedMember.className}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = primaryColor,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "Regu ${linkedMember.regu} (${linkedMember.roleInRegu})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             QrBitmapImage(
                                 content = linkedMember.qrCode.ifBlank { "${appConfig.appName.uppercase()}:${linkedMember.nia}" },
                                 contentDescription = "QR Code ${linkedMember.fullName}",
@@ -675,11 +731,24 @@ private fun AppCustomizerPanel(
         allowQrCard = current.studentAllowQrCard
     }
 
+    var pendingLogoCropUri by remember { mutableStateOf<Uri?>(null) }
+
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { customLogoUri = it.toString() }
+        uri?.let { pendingLogoCropUri = it }
     }
     val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { customHeroBannerUri = it.toString() }
+    }
+
+    pendingLogoCropUri?.let { cropUri ->
+        PhotoCropResizeDialog(
+            sourceUri = cropUri,
+            onDismiss = { pendingLogoCropUri = null },
+            onApply = { savedUri ->
+                customLogoUri = savedUri
+                pendingLogoCropUri = null
+            }
+        )
     }
 
     val primaryColor = MaterialTheme.colorScheme.primary

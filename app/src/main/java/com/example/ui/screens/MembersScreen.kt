@@ -31,12 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.QrCode2
@@ -90,10 +92,12 @@ import com.example.ui.components.BaristamaEmblem
 import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.ScoutCream
+import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutInk
 import com.example.ui.theme.ScoutOnGoldContainer
@@ -127,6 +131,18 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     var cardMember by remember { mutableStateOf<ScoutMember?>(null) }
     var accountDialogSeed by remember { mutableStateOf<StaffAccount?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
+    var photoEditTargetMember by remember { mutableStateOf<ScoutMember?>(null) }
+    var quickPhotoSourceUri by remember { mutableStateOf<Uri?>(null) }
+
+    val quickPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            quickPhotoSourceUri = uri
+        } else {
+            photoEditTargetMember = null
+        }
+    }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val isAdmin = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
@@ -502,7 +518,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         item {
                             SectionHeader(
                                 title = "Kartu Anggota Digital & QR Code",
-                                subtitle = "Ketuk kartu untuk melihat QR absensi beresolusi penuh"
+                                subtitle = "Tampilan kartu lengkap dengan foto siswa dan QR absensi"
                             )
                         }
                         if (filteredMembers.isEmpty()) {
@@ -515,33 +531,148 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                             }
                         } else {
                             items(filteredMembers, key = { it.id }) { member ->
+                                val isPutra = member.regu.equals(appConfig.reguPutraName, ignoreCase = true) || member.gender == "Putra"
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { cardMember = member },
+                                    shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        QrBitmapImage(
-                                            content = member.qrCode.ifBlank { "${appConfig.appName.uppercase()}:${member.nia}" },
-                                            contentDescription = "QR ${member.fullName}",
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color.White)
-                                                .padding(4.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(member.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                            Text("NIA: ${member.nia} • ${member.className}", style = MaterialTheme.typography.bodySmall, color = primaryColor)
-                                            Text("Regu ${member.regu} (${member.roleInRegu})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            // Student Photo Portrait
+                                            if (member.photoUri.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = member.photoUri,
+                                                    contentDescription = "Foto ${member.fullName}",
+                                                    modifier = Modifier
+                                                        .size(64.dp)
+                                                        .clip(RoundedCornerShape(14.dp)),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(64.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .background(if (isPutra) primaryColor.copy(alpha = 0.14f) else ScoutGoldContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = member.fullName.trim().take(2).uppercase(),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isPutra) primaryColor else ScoutOnGoldContainer
+                                                    )
+                                                }
+                                            }
+
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = member.fullName,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "NIA: ${member.nia} • ${member.className}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = primaryColor,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Regu ${member.regu} (${member.roleInRegu})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            QrBitmapImage(
+                                                content = member.qrCode.ifBlank { "${appConfig.appName.uppercase()}:${member.nia}" },
+                                                contentDescription = "QR ${member.fullName}",
+                                                modifier = Modifier
+                                                    .size(58.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Color.White)
+                                                    .padding(4.dp)
+                                            )
                                         }
-                                        Icon(Icons.Rounded.QrCode2, contentDescription = "Perbesar QR", tint = primaryColor)
+
+                                        if (canEdit) {
+                                            HorizontalDivider(
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            photoEditTargetMember = member
+                                                            quickPhotoPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                            )
+                                                        },
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("card_pick_photo_${member.id}")
+                                                    ) {
+                                                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text(
+                                                            text = if (member.photoUri.isBlank()) "Tambah Foto" else "Ganti Foto",
+                                                            style = MaterialTheme.typography.labelMedium
+                                                        )
+                                                    }
+                                                    if (member.photoUri.isNotBlank()) {
+                                                        TextButton(
+                                                            onClick = {
+                                                                photoEditTargetMember = member
+                                                                quickPhotoSourceUri = Uri.parse(member.photoUri)
+                                                            },
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("card_resize_photo_${member.id}")
+                                                        ) {
+                                                            Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(5.dp))
+                                                            Text("Edit / Resize", style = MaterialTheme.typography.labelMedium)
+                                                        }
+                                                    }
+                                                }
+                                                TextButton(
+                                                    onClick = { cardMember = member },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Lihat KTA", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -583,6 +714,23 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
         DigitalMemberCardDialog(
             member = member,
             onDismiss = { cardMember = null }
+        )
+    }
+
+    val cropTarget = photoEditTargetMember
+    val cropSource = quickPhotoSourceUri
+    if (cropTarget != null && cropSource != null) {
+        PhotoCropResizeDialog(
+            sourceUri = cropSource,
+            onDismiss = {
+                quickPhotoSourceUri = null
+                photoEditTargetMember = null
+            },
+            onApply = { savedUri ->
+                viewModel.saveMember(cropTarget.copy(photoUri = savedUri))
+                quickPhotoSourceUri = null
+                photoEditTargetMember = null
+            }
         )
     }
 }
@@ -856,11 +1004,60 @@ private fun DigitalMemberCardDialog(
                     Column(
                         modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(member.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ScoutInk)
-                        Text("NIA: ${member.nia} • ${member.className}", style = MaterialTheme.typography.bodyMedium, color = primaryColor, fontWeight = FontWeight.SemiBold)
-                        Text("Regu ${member.regu} (${member.roleInRegu})", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(2.dp, ScoutGold),
+                                color = Color.White,
+                                modifier = Modifier.size(84.dp)
+                            ) {
+                                if (member.photoUri.isNotBlank()) {
+                                    AsyncImage(
+                                        model = member.photoUri,
+                                        contentDescription = "Foto ${member.fullName}",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(primaryColor.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = member.fullName.trim().take(2).uppercase(),
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryColor
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(member.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ScoutInk)
+                                Text("NIA: ${member.nia}", style = MaterialTheme.typography.bodyMedium, color = primaryColor, fontWeight = FontWeight.Bold)
+                                Text("${member.className} • Regu ${member.regu}", style = MaterialTheme.typography.bodySmall, color = ScoutInk)
+                                Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        text = member.roleInRegu,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ScoutOnGoldContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         HorizontalDivider()
 
@@ -868,7 +1065,7 @@ private fun DigitalMemberCardDialog(
                             content = member.qrCode.ifBlank { "${config.appName.uppercase()}:${member.nia}" },
                             contentDescription = "QR Code ${member.fullName}",
                             modifier = Modifier
-                                .size(150.dp)
+                                .size(144.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.White)
                                 .padding(8.dp)
@@ -919,14 +1116,16 @@ private fun MemberFormDialog(
     var joinDate by remember { mutableStateOf(initial?.joinDate ?: "2026-07-15") }
     var status by remember { mutableStateOf(initial?.status ?: "Aktif") }
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
+    var pendingCropSourceUri by remember { mutableStateOf<Uri?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        uri?.let { photoUri = it.toString() }
+        uri?.let { pendingCropSourceUri = it }
     }
 
     val reguList = listOf(reguPutraName, reguPutriName).distinct()
+    val primaryColor = MaterialTheme.colorScheme.primary
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -938,15 +1137,77 @@ private fun MemberFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(
-                    onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (photoUri.isBlank()) "Pilih Foto Anggota" else "Foto Dipilih (Ganti)")
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (photoUri.isNotBlank()) {
+                            AsyncImage(
+                                model = photoUri,
+                                contentDescription = "Pratinjau foto anggota",
+                                modifier = Modifier
+                                    .size(70.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(70.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(primaryColor.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = "Belum ada foto",
+                                    tint = primaryColor,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (photoUri.isBlank()) "Pilih & Edit Foto" else "Ganti Foto")
+                            }
+                            if (photoUri.isNotBlank()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { pendingCropSourceUri = Uri.parse(photoUri) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Resize", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { photoUri = "" },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus Foto", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 OutlinedTextField(value = nia, onValueChange = { nia = it }, label = { Text("Nomor Induk Anggota (NIA)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1010,6 +1271,17 @@ private fun MemberFormDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    pendingCropSourceUri?.let { cropUri ->
+        PhotoCropResizeDialog(
+            sourceUri = cropUri,
+            onDismiss = { pendingCropSourceUri = null },
+            onApply = { savedUri ->
+                photoUri = savedUri
+                pendingCropSourceUri = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

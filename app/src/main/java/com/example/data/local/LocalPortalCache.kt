@@ -41,8 +41,16 @@ data class CachedPortalSnapshot(
     val appConfig: BaristamaAppConfig = BaristamaAppConfig()
 )
 
+data class SavedLoginPrefs(
+    val rememberLogin: Boolean = true,
+    val savedUsername: String = "",
+    val savedPinCode: String = "",
+    val autoRestorePinSession: Boolean = false
+)
+
 class LocalPortalCache(context: Context) {
     private val cacheFile = File(context.applicationContext.filesDir, "baristama_portal_cache.json")
+    private val savedLoginFile = File(context.applicationContext.filesDir, "baristama_saved_login.json")
 
     fun load(): CachedPortalSnapshot {
         if (!cacheFile.exists()) return CachedPortalSnapshot()
@@ -325,6 +333,75 @@ class LocalPortalCache(context: Context) {
     }
 
     fun exportPortalShareJson(): String = if (cacheFile.exists()) cacheFile.readText() else "{}"
+
+    fun loadSavedLogin(): SavedLoginPrefs {
+        if (!savedLoginFile.exists()) return SavedLoginPrefs()
+        return runCatching {
+            val o = JSONObject(savedLoginFile.readText())
+            SavedLoginPrefs(
+                rememberLogin = o.optBoolean("rememberLogin", true),
+                savedUsername = o.optString("savedUsername", ""),
+                savedPinCode = o.optString("savedPinCode", ""),
+                autoRestorePinSession = o.optBoolean("autoRestorePinSession", false)
+            )
+        }.getOrElse { SavedLoginPrefs() }
+    }
+
+    private fun writeSavedLogin(prefs: SavedLoginPrefs) {
+        runCatching {
+            val o = JSONObject().apply {
+                put("rememberLogin", prefs.rememberLogin)
+                put("savedUsername", prefs.savedUsername)
+                put("savedPinCode", prefs.savedPinCode)
+                put("autoRestorePinSession", prefs.autoRestorePinSession)
+            }
+            savedLoginFile.writeText(o.toString())
+        }
+    }
+
+    fun saveMemberLogin(
+        username: String,
+        pin: String,
+        remember: Boolean,
+        autoRestore: Boolean
+    ) {
+        if (remember) {
+            writeSavedLogin(
+                SavedLoginPrefs(
+                    rememberLogin = true,
+                    savedUsername = username.trim(),
+                    savedPinCode = pin.trim(),
+                    autoRestorePinSession = autoRestore
+                )
+            )
+        } else {
+            writeSavedLogin(
+                SavedLoginPrefs(
+                    rememberLogin = false,
+                    savedUsername = "",
+                    savedPinCode = "",
+                    autoRestorePinSession = false
+                )
+            )
+        }
+    }
+
+    fun setAutoRestoreSession(enabled: Boolean) {
+        val current = loadSavedLogin()
+        writeSavedLogin(
+            current.copy(autoRestorePinSession = if (current.rememberLogin) enabled else false)
+        )
+    }
+
+    fun clearSavedLogin() {
+        writeSavedLogin(SavedLoginPrefs(rememberLogin = false))
+    }
+
+    fun restoreSavedPinAccount(): StaffAccount? {
+        val prefs = loadSavedLogin()
+        if (!prefs.rememberLogin || !prefs.autoRestorePinSession) return null
+        return authenticateMember(prefs.savedUsername, prefs.savedPinCode)
+    }
 }
 
 private fun JSONArray?.toStaffList(): List<StaffAccount> {

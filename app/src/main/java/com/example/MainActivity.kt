@@ -57,7 +57,7 @@ private fun AppContent() {
     // and tracks active Username+PIN Member sessions cleanly without requiring Google Sign-In.
     var lockedToAuthScreen by remember { mutableStateOf(false) }
     var openAdminPortal by remember { mutableStateOf(false) }
-    var activePinAccount by remember { mutableStateOf<StaffAccount?>(null) }
+    var activePinAccount by remember { mutableStateOf<StaffAccount?>(portalCache.restoreSavedPinAccount()) }
     var authScreenConfig by remember { mutableStateOf(portalCache.load().appConfig) }
 
     when {
@@ -87,12 +87,14 @@ private fun AppContent() {
                     MainAppShell(
                         viewModel = viewModel,
                         onSignOut = {
+                            portalCache.setAutoRestoreSession(false)
                             authScreenConfig = portalCache.load().appConfig
                             activePinAccount = null
                             lockedToAuthScreen = true
                             openAdminPortal = false
                         },
                         onLockForMemberLogin = {
+                            portalCache.setAutoRestoreSession(false)
                             authScreenConfig = portalCache.load().appConfig
                             activePinAccount = null
                             lockedToAuthScreen = true

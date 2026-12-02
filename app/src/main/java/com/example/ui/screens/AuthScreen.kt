@@ -45,10 +45,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,6 +93,8 @@ import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.util.ExportUtils
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @Composable
 fun AuthScreen(
@@ -114,8 +118,10 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    var username by remember { mutableStateOf("") }
-    var pinCode by remember { mutableStateOf("") }
+    val initialSavedLogin = remember { portalCache.loadSavedLogin() }
+    var username by remember { mutableStateOf(initialSavedLogin.savedUsername) }
+    var pinCode by remember { mutableStateOf(initialSavedLogin.savedPinCode) }
+    var rememberLogin by remember { mutableStateOf(initialSavedLogin.rememberLogin) }
     var showPin by remember { mutableStateOf(false) }
     var cachedAccountCount by remember { mutableIntStateOf(portalCache.load().staffAccounts.count { it.active }) }
 
@@ -418,11 +424,63 @@ fun AuthScreen(
                                         .testTag("member_pin_input")
                                 )
 
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { rememberLogin = !rememberLogin }
+                                        .padding(end = 4.dp)
+                                        .testTag("save_login_checkbox"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Checkbox(
+                                            checked = rememberLogin,
+                                            onCheckedChange = { rememberLogin = it }
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Simpan Login",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Tetap masuk otomatis saat aplikasi dibuka",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (username.isNotBlank() || pinCode.isNotBlank()) {
+                                        TextButton(
+                                            onClick = {
+                                                username = ""
+                                                pinCode = ""
+                                                portalCache.clearSavedLogin()
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Hapus", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+
                                 Button(
                                     onClick = {
                                         errorMessage = null
                                         val matched = portalCache.authenticateMember(username, pinCode)
                                         if (matched != null) {
+                                            portalCache.saveMemberLogin(
+                                                username = username,
+                                                pin = pinCode,
+                                                remember = rememberLogin,
+                                                autoRestore = rememberLogin
+                                            )
                                             onMemberPinSuccess(matched)
                                         } else {
                                             errorMessage = if (cachedAccountCount == 0) {
@@ -451,7 +509,9 @@ fun AuthScreen(
 
                                 TextButton(
                                     onClick = { importAccountsLauncher.launch(arrayOf("application/json", "text/*")) },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
@@ -526,49 +586,100 @@ fun AuthScreen(
                                     contentScale = ContentScale.Crop
                                 )
 
-                                Button(
-                                    onClick = {
-                                        errorMessage = null
-                                        isLoading = true
-                                        onGoogleSignInClicked(
-                                            context = context,
-                                            credentialManager = credentialManager,
-                                            onAuthSuccess = {
-                                                isLoading = false
-                                                onAdminGoogleSuccess()
-                                            },
-                                            onAuthError = { msg ->
-                                                isLoading = false
-                                                errorMessage = msg
-                                            },
-                                            scope = scope,
-                                            onAuthCancelled = {
-                                                isLoading = false
-                                            }
-                                        )
-                                    },
-                                    enabled = !isLoading,
-                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("google_sign_in_button")
-                                ) {
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(22.dp),
-                                            color = Color.White,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Icon(Icons.Rounded.Login, contentDescription = null)
-                                        Spacer(Modifier.width(10.dp))
+                                val currentGoogleUser = Firebase.auth.currentUser
+                                if (currentGoogleUser != null) {
+                                    Button(
+                                        onClick = onAdminGoogleSuccess,
+                                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("continue_admin_session_button")
+                                    ) {
+                                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = "Masuk Admin dengan Google",
+                                            text = "Lanjutkan Sesi (${currentGoogleUser.email ?: "Admin"})",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            errorMessage = null
+                                            isLoading = true
+                                            onGoogleSignInClicked(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {
+                                                    isLoading = false
+                                                    onAdminGoogleSuccess()
+                                                },
+                                                onAuthError = { msg ->
+                                                    isLoading = false
+                                                    errorMessage = msg
+                                                },
+                                                scope = scope,
+                                                onAuthCancelled = {
+                                                    isLoading = false
+                                                }
+                                            )
+                                        },
+                                        enabled = !isLoading,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("google_sign_in_button")
+                                    ) {
+                                        Text("Ganti Akun Google Admin")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            errorMessage = null
+                                            isLoading = true
+                                            onGoogleSignInClicked(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {
+                                                    isLoading = false
+                                                    onAdminGoogleSuccess()
+                                                },
+                                                onAuthError = { msg ->
+                                                    isLoading = false
+                                                    errorMessage = msg
+                                                },
+                                                scope = scope,
+                                                onAuthCancelled = {
+                                                    isLoading = false
+                                                }
+                                            )
+                                        },
+                                        enabled = !isLoading,
+                                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("google_sign_in_button")
+                                    ) {
+                                        if (isLoading) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                color = Color.White,
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.Login, contentDescription = null)
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = "Masuk Admin dengan Google",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
