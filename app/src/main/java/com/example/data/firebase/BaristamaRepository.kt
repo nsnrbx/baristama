@@ -1,0 +1,657 @@
+package com.example.data.firebase
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.Achievement
+import com.example.data.model.AgendaEvent
+import com.example.data.model.Announcement
+import com.example.data.model.AttendanceRecord
+import com.example.data.model.AttendanceSession
+import com.example.data.model.GalleryPhoto
+import com.example.data.model.InventoryItem
+import com.example.data.model.InventoryTransaction
+import com.example.data.model.LearningMaterial
+import com.example.data.model.MemberAssessment
+import com.example.data.model.QuizAttempt
+import com.example.data.model.QuizQuestion
+import com.example.data.model.ScoutMember
+import com.example.data.model.StaffAccount
+import com.example.data.model.UserWorkspace
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
+
+class BaristamaRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("Pengguna harus masuk dengan Google terlebih dahulu.")
+
+    private fun userDoc(uid: String) = db.collection("users").document(uid)
+
+    private fun <T> observeSubcollection(
+        uid: String,
+        collectionName: String,
+        clazz: Class<T>
+    ): Flow<List<T>> = flow {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid.isNullOrBlank() || currentUid != uid) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/$collectionName"
+        emitAll(
+            userDoc(uid).collection(collectionName)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        clazz,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeStaffAccounts(uid: String): Flow<List<StaffAccount>> =
+        observeSubcollection(uid, "staffAccounts", StaffAccount::class.java)
+
+    fun observeMembers(uid: String): Flow<List<ScoutMember>> =
+        observeSubcollection(uid, "members", ScoutMember::class.java)
+
+    fun observeAttendanceSessions(uid: String): Flow<List<AttendanceSession>> =
+        observeSubcollection(uid, "attendanceSessions", AttendanceSession::class.java)
+
+    fun observeAttendanceRecords(uid: String): Flow<List<AttendanceRecord>> =
+        observeSubcollection(uid, "attendanceRecords", AttendanceRecord::class.java)
+
+    fun observeLearningMaterials(uid: String): Flow<List<LearningMaterial>> =
+        observeSubcollection(uid, "learningMaterials", LearningMaterial::class.java)
+
+    fun observeQuizQuestions(uid: String): Flow<List<QuizQuestion>> =
+        observeSubcollection(uid, "quizQuestions", QuizQuestion::class.java)
+
+    fun observeQuizAttempts(uid: String): Flow<List<QuizAttempt>> =
+        observeSubcollection(uid, "quizAttempts", QuizAttempt::class.java)
+
+    fun observeAgendaEvents(uid: String): Flow<List<AgendaEvent>> =
+        observeSubcollection(uid, "agendaEvents", AgendaEvent::class.java)
+
+    fun observeAssessments(uid: String): Flow<List<MemberAssessment>> =
+        observeSubcollection(uid, "assessments", MemberAssessment::class.java)
+
+    fun observeAchievements(uid: String): Flow<List<Achievement>> =
+        observeSubcollection(uid, "achievements", Achievement::class.java)
+
+    fun observeInventoryItems(uid: String): Flow<List<InventoryItem>> =
+        observeSubcollection(uid, "inventoryItems", InventoryItem::class.java)
+
+    fun observeInventoryTransactions(uid: String): Flow<List<InventoryTransaction>> =
+        observeSubcollection(uid, "inventoryTransactions", InventoryTransaction::class.java)
+
+    fun observeGalleryPhotos(uid: String): Flow<List<GalleryPhoto>> =
+        observeSubcollection(uid, "galleryPhotos", GalleryPhoto::class.java)
+
+    fun observeAnnouncements(uid: String): Flow<List<Announcement>> =
+        observeSubcollection(uid, "announcements", Announcement::class.java)
+
+    suspend fun ensureWorkspaceSeeded(
+        uid: String,
+        displayName: String,
+        email: String
+    ): Result<Unit> {
+        val docPath = "users/$uid"
+        return try {
+            val activeUid = requireUserId()
+            check(activeUid == uid) { "Sesi pengguna berubah." }
+            val snap = userDoc(uid).get().await()
+            val workspace = snap.toObject(UserWorkspace::class.java)
+            if (workspace != null && workspace.workspaceInitialized) {
+                return Result.success(Unit)
+            }
+            seedAllDemoData(uid, displayName, email)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetAndReseedDemoData(
+        uid: String,
+        displayName: String,
+        email: String
+    ): Result<Unit> {
+        return try {
+            val activeUid = requireUserId()
+            check(activeUid == uid) { "Sesi pengguna berubah." }
+            val collections = listOf(
+                "staffAccounts", "members", "attendanceSessions", "attendanceRecords",
+                "learningMaterials", "quizQuestions", "quizAttempts", "agendaEvents",
+                "assessments", "achievements", "inventoryItems", "inventoryTransactions",
+                "galleryPhotos", "announcements"
+            )
+            for (col in collections) {
+                val docs = userDoc(uid).collection(col).get().await()
+                val chunks = docs.documents.chunked(400)
+                for (chunk in chunks) {
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+            seedAllDemoData(uid, displayName, email)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun seedAllDemoData(
+        uid: String,
+        displayName: String,
+        email: String
+    ): Result<Unit> {
+        val safeName = displayName.trim().ifBlank { "Pembina Baristama" }.take(120)
+        val safeEmail = email.trim().take(200)
+        val workspacePayload = buildMap<String, Any> {
+            put("userId", uid)
+            put("displayName", safeName)
+            if (safeEmail.isNotBlank()) put("email", safeEmail)
+            put("workspaceInitialized", true)
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+        val rootExists = userDoc(uid).get().await().exists()
+        if (!rootExists) {
+            userDoc(uid).set(workspacePayload).await()
+        } else {
+            userDoc(uid).update(
+                mapOf(
+                    "displayName" to safeName,
+                    "workspaceInitialized" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+        val operations = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+        BaristamaSeedData.staffAccounts().forEach { (id, item) ->
+            operations += userDoc(uid).collection("staffAccounts").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.members().forEach { (id, item) ->
+            operations += userDoc(uid).collection("members").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.sessions().forEach { (id, item) ->
+            operations += userDoc(uid).collection("attendanceSessions").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.attendanceRecords().forEach { (id, item) ->
+            operations += userDoc(uid).collection("attendanceRecords").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.learningMaterials().forEach { (id, item) ->
+            operations += userDoc(uid).collection("learningMaterials").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.quizQuestions().forEach { (id, item) ->
+            operations += userDoc(uid).collection("quizQuestions").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.quizAttempts().forEach { (id, item) ->
+            operations += userDoc(uid).collection("quizAttempts").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.agendaEvents().forEach { (id, item) ->
+            operations += userDoc(uid).collection("agendaEvents").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.assessments().forEach { (id, item) ->
+            operations += userDoc(uid).collection("assessments").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.achievements().forEach { (id, item) ->
+            operations += userDoc(uid).collection("achievements").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.inventoryItems().forEach { (id, item) ->
+            operations += userDoc(uid).collection("inventoryItems").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.inventoryTransactions().forEach { (id, item) ->
+            operations += userDoc(uid).collection("inventoryTransactions").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.galleryPhotos().forEach { (id, item) ->
+            operations += userDoc(uid).collection("galleryPhotos").document(id) to item.toCreateMap(uid)
+        }
+        BaristamaSeedData.announcements().forEach { (id, item) ->
+            operations += userDoc(uid).collection("announcements").document(id) to item.toCreateMap(uid)
+        }
+
+        operations.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (ref, payload) -> batch.set(ref, payload) }
+            batch.commit().await()
+        }
+        return Result.success(Unit)
+    }
+
+    private suspend fun createDoc(
+        collectionName: String,
+        payloadBuilder: (String) -> Map<String, Any>,
+        docId: String? = null
+    ): Result<String> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/$collectionName"
+        return try {
+            val uid = requireUserId()
+            val colRef = userDoc(uid).collection(collectionName)
+            val docRef = if (docId.isNullOrBlank()) colRef.document() else colRef.document(docId)
+            path = docRef.path
+            docRef.set(payloadBuilder(uid)).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun updateDoc(
+        collectionName: String,
+        docId: String,
+        payload: Map<String, Any>
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/$collectionName/$docId"
+        return try {
+            val uid = requireUserId()
+            require(docId.isNotBlank()) { "ID dokumen tidak boleh kosong" }
+            val docRef = userDoc(uid).collection(collectionName).document(docId)
+            path = docRef.path
+            docRef.update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun deleteDoc(collectionName: String, docId: String): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/$collectionName/$docId"
+        return try {
+            val uid = requireUserId()
+            require(docId.isNotBlank()) { "ID dokumen tidak boleh kosong" }
+            val docRef = userDoc(uid).collection(collectionName).document(docId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // Staff Accounts
+    suspend fun saveStaffAccount(account: StaffAccount): Result<Unit> {
+        require(account.username.trim().length >= 2) { "Username minimal 2 karakter" }
+        require(account.pinCode.trim().length >= 4) { "PIN minimal 4 karakter" }
+        require(account.fullName.trim().length >= 2) { "Nama lengkap minimal 2 karakter" }
+        return if (account.id.isBlank()) {
+            createDoc("staffAccounts", { uid -> account.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("staffAccounts", account.id, account.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteStaffAccount(id: String): Result<Unit> = deleteDoc("staffAccounts", id)
+
+    // Members
+    suspend fun saveMember(member: ScoutMember): Result<Unit> {
+        require(member.nia.trim().length >= 2) { "NIA minimal 2 karakter" }
+        require(member.fullName.trim().length >= 2) { "Nama anggota minimal 2 karakter" }
+        return if (member.id.isBlank()) {
+            createDoc("members", { uid -> member.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("members", member.id, member.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteMember(id: String): Result<Unit> = deleteDoc("members", id)
+
+    // Attendance
+    suspend fun saveAttendanceSessionAndRecords(
+        session: AttendanceSession,
+        entries: List<AttendanceRecord>
+    ): Result<String> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/attendanceSessions"
+        return try {
+            val uid = requireUserId()
+            require(session.topic.trim().length >= 2) { "Materi latihan wajib diisi" }
+            require(session.date.trim().length >= 4) { "Tanggal wajib diisi" }
+
+            val sessionRef = if (session.id.isBlank()) {
+                userDoc(uid).collection("attendanceSessions").document()
+            } else {
+                userDoc(uid).collection("attendanceSessions").document(session.id)
+            }
+            path = sessionRef.path
+            val sessionId = sessionRef.id
+
+            if (session.id.isBlank()) {
+                sessionRef.set(session.toCreateMap(uid)).await()
+            } else {
+                sessionRef.update(session.toUpdateMap()).await()
+            }
+
+            entries.chunked(300).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { rec ->
+                    val recId = rec.id.ifBlank { "${sessionId}_${rec.memberId}" }
+                    val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
+                    val fixed = rec.copy(sessionId = sessionId, date = session.date)
+                    if (rec.id.isBlank()) {
+                        batch.set(recRef, fixed.toCreateMap(uid))
+                    } else {
+                        batch.set(recRef, fixed.toCreateMap(uid))
+                    }
+                }
+                batch.commit().await()
+            }
+            Result.success(sessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAttendanceSession(sessionId: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val records = userDoc(uid).collection("attendanceRecords")
+                .whereEqualTo("sessionId", sessionId)
+                .get()
+                .await()
+            val batch = db.batch()
+            records.documents.forEach { batch.delete(it.reference) }
+            batch.delete(userDoc(uid).collection("attendanceSessions").document(sessionId))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/attendanceSessions/$sessionId")
+            Result.failure(e)
+        }
+    }
+
+    // Learning Materials
+    suspend fun saveLearningMaterial(material: LearningMaterial): Result<Unit> {
+        require(material.title.trim().length >= 2) { "Judul materi wajib diisi" }
+        require(material.content.trim().length >= 2) { "Isi materi wajib diisi" }
+        return if (material.id.isBlank()) {
+            createDoc("learningMaterials", { uid -> material.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("learningMaterials", material.id, material.toUpdateMap())
+        }
+    }
+
+    suspend fun toggleMaterialCompleted(material: LearningMaterial): Result<Unit> =
+        updateDoc(
+            "learningMaterials",
+            material.id,
+            mapOf(
+                "completed" to !material.completed,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+
+    suspend fun deleteLearningMaterial(id: String): Result<Unit> = deleteDoc("learningMaterials", id)
+
+    // Quiz
+    suspend fun saveQuizQuestion(question: QuizQuestion): Result<Unit> {
+        require(question.prompt.trim().length >= 2) { "Pertanyaan wajib diisi" }
+        require(question.correctAnswer.trim().isNotBlank()) { "Jawaban benar wajib diisi" }
+        return createDoc("quizQuestions", { uid -> question.toCreateMap(uid) }).map { }
+    }
+
+    suspend fun saveQuizAttempt(attempt: QuizAttempt): Result<Unit> =
+        createDoc("quizAttempts", { uid -> attempt.toCreateMap(uid) }).map { }
+
+    // Agenda
+    suspend fun saveAgendaEvent(event: AgendaEvent): Result<Unit> {
+        require(event.title.trim().length >= 2) { "Nama kegiatan wajib diisi" }
+        require(event.location.trim().length >= 2) { "Lokasi wajib diisi" }
+        return if (event.id.isBlank()) {
+            createDoc("agendaEvents", { uid -> event.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("agendaEvents", event.id, event.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteAgendaEvent(id: String): Result<Unit> = deleteDoc("agendaEvents", id)
+
+    // Assessments
+    suspend fun saveAssessment(assessment: MemberAssessment): Result<Unit> {
+        require(assessment.memberId.isNotBlank()) { "Anggota wajib dipilih" }
+        return createDoc("assessments", { uid -> assessment.toCreateMap(uid) }).map { }
+    }
+
+    suspend fun deleteAssessment(id: String): Result<Unit> = deleteDoc("assessments", id)
+
+    // Achievements
+    suspend fun saveAchievement(achievement: Achievement): Result<Unit> {
+        require(achievement.title.trim().length >= 2) { "Nama kejuaraan wajib diisi" }
+        return if (achievement.id.isBlank()) {
+            createDoc("achievements", { uid -> achievement.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("achievements", achievement.id, achievement.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteAchievement(id: String): Result<Unit> = deleteDoc("achievements", id)
+
+    // Inventory & Transactions
+    suspend fun saveInventoryItem(item: InventoryItem): Result<Unit> {
+        require(item.name.trim().length >= 2) { "Nama barang wajib diisi" }
+        return if (item.id.isBlank()) {
+            createDoc("inventoryItems", { uid -> item.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("inventoryItems", item.id, item.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteInventoryItem(id: String): Result<Unit> = deleteDoc("inventoryItems", id)
+
+    suspend fun recordInventoryTransaction(
+        item: InventoryItem,
+        txType: String,
+        qty: Long,
+        note: String,
+        date: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            require(qty >= 1L) { "Jumlah transaksi minimal 1" }
+            val (newTotal, newAvail) = when (txType) {
+                "MASUK" -> (item.quantity + qty) to (item.availableQty + qty)
+                "KELUAR" -> {
+                    require(item.quantity >= qty && item.availableQty >= qty) { "Stok tersedia tidak mencukupi" }
+                    (item.quantity - qty) to (item.availableQty - qty)
+                }
+                "PINJAM" -> {
+                    require(item.availableQty >= qty) { "Stok tersedia tidak mencukupi untuk dipinjam" }
+                    item.quantity to (item.availableQty - qty)
+                }
+                "KEMBALI" -> {
+                    item.quantity to (item.availableQty + qty).coerceAtMost(item.quantity)
+                }
+                else -> error("Tipe transaksi tidak valid")
+            }
+            val batch = db.batch()
+            val itemRef = userDoc(uid).collection("inventoryItems").document(item.id)
+            batch.update(
+                itemRef,
+                mapOf(
+                    "quantity" to newTotal,
+                    "availableQty" to newAvail,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val txRef = userDoc(uid).collection("inventoryTransactions").document()
+            val tx = InventoryTransaction(
+                itemId = item.id,
+                itemName = item.name,
+                txType = txType,
+                quantity = qty,
+                borrowerOrNote = note,
+                date = date
+            )
+            batch.set(txRef, tx.toCreateMap(uid))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/inventoryItems/${item.id}")
+            Result.failure(e)
+        }
+    }
+
+    // Gallery
+    suspend fun saveGalleryPhoto(photo: GalleryPhoto): Result<Unit> {
+        require(photo.title.trim().length >= 2) { "Judul foto wajib diisi" }
+        return if (photo.id.isBlank()) {
+            createDoc("galleryPhotos", { uid -> photo.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("galleryPhotos", photo.id, photo.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteGalleryPhoto(id: String): Result<Unit> = deleteDoc("galleryPhotos", id)
+
+    // Announcements
+    suspend fun saveAnnouncement(announcement: Announcement): Result<Unit> {
+        require(announcement.title.trim().length >= 2) { "Judul pengumuman wajib diisi" }
+        require(announcement.body.trim().length >= 2) { "Isi pengumuman wajib diisi" }
+        return if (announcement.id.isBlank()) {
+            createDoc("announcements", { uid -> announcement.toCreateMap(uid) }).map { }
+        } else {
+            updateDoc("announcements", announcement.id, announcement.toUpdateMap())
+        }
+    }
+
+    suspend fun deleteAnnouncement(id: String): Result<Unit> = deleteDoc("announcements", id)
+
+    // Backup & Restore (JSON)
+    fun buildBackupJson(
+        members: List<ScoutMember>,
+        agendaEvents: List<AgendaEvent>,
+        achievements: List<Achievement>,
+        inventoryItems: List<InventoryItem>,
+        announcements: List<Announcement>
+    ): String {
+        val root = JSONObject()
+        root.put("app", "Baristama SDN Kencana Indah 02")
+        root.put("gudep", "22.119-22.120")
+        root.put("members", JSONArray().apply {
+            members.forEach { m ->
+                put(JSONObject().apply {
+                    put("nia", m.nia)
+                    put("fullName", m.fullName)
+                    put("gender", m.gender)
+                    put("birthPlace", m.birthPlace)
+                    put("birthDate", m.birthDate)
+                    put("className", m.className)
+                    put("regu", m.regu)
+                    put("roleInRegu", m.roleInRegu)
+                    put("address", m.address)
+                    put("parentName", m.parentName)
+                    put("parentPhone", m.parentPhone)
+                    put("joinDate", m.joinDate)
+                    put("status", m.status)
+                })
+            }
+        })
+        root.put("agendaCount", agendaEvents.size)
+        root.put("achievementCount", achievements.size)
+        root.put("inventoryCount", inventoryItems.size)
+        root.put("announcementCount", announcements.size)
+        return root.toString(2)
+    }
+
+    suspend fun restoreMembersFromBackupJson(jsonText: String): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            val root = JSONObject(jsonText)
+            val membersArr = root.optJSONArray("members") ?: JSONArray()
+            var imported = 0
+            val batch = db.batch()
+            for (i in 0 until membersArr.length()) {
+                val obj = membersArr.optJSONObject(i) ?: continue
+                val nia = obj.optString("nia").trim()
+                val fullName = obj.optString("fullName").trim()
+                if (nia.length >= 2 && fullName.length >= 2) {
+                    val member = ScoutMember(
+                        nia = nia,
+                        fullName = fullName,
+                        gender = obj.optString("gender", "Putra"),
+                        birthPlace = obj.optString("birthPlace", ""),
+                        birthDate = obj.optString("birthDate", ""),
+                        className = obj.optString("className", "Kelas 5"),
+                        regu = obj.optString("regu", "Meong Congkok"),
+                        roleInRegu = obj.optString("roleInRegu", "Anggota"),
+                        address = obj.optString("address", ""),
+                        parentName = obj.optString("parentName", ""),
+                        parentPhone = obj.optString("parentPhone", ""),
+                        joinDate = obj.optString("joinDate", "2026-01-01"),
+                        status = obj.optString("status", "Aktif"),
+                        qrCode = "BARISTAMA:$nia"
+                    )
+                    val ref = userDoc(uid).collection("members").document()
+                    batch.set(ref, member.toCreateMap(uid))
+                    imported++
+                }
+            }
+            if (imported > 0) {
+                batch.commit().await()
+            }
+            Result.success(imported)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

@@ -1,0 +1,603 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class AppRole(val label: String, val badgeTitle: String) {
+    ADMIN("Admin", "Administrator Sistem"),
+    PEMBINA("Pembina", "Pembina Gugus Depan"),
+    ANGGOTA("Anggota", "Anggota Pramuka");
+
+    companion object {
+        fun fromRaw(raw: String?): AppRole =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ANGGOTA
+    }
+}
+
+enum class AttendanceStatus(val label: String) {
+    HADIR("Hadir"),
+    IZIN("Izin"),
+    SAKIT("Sakit"),
+    ALPA("Alpa");
+
+    companion object {
+        fun fromRaw(raw: String?): AttendanceStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: HADIR
+    }
+}
+
+enum class NavMenu(val route: String, val title: String, val shortLabel: String) {
+    DASHBOARD("dashboard", "Dashboard", "Beranda"),
+    MEMBERS("members", "Data Anggota", "Anggota"),
+    ATTENDANCE("attendance", "Absensi", "Absensi"),
+    ANALYTICS("analytics", "Analitik Kehadiran", "Analitik"),
+    LEARNING("learning", "Pusat Belajar", "Belajar"),
+    QUIZ("quiz", "Kuis dan Evaluasi", "Kuis"),
+    AGENDA("agenda", "Agenda Kegiatan", "Agenda"),
+    ASSESSMENT("assessment", "Penilaian Anggota", "Penilaian"),
+    ACHIEVEMENTS("achievements", "Prestasi", "Prestasi"),
+    ADMINISTRATION("administration", "Administrasi", "Admin"),
+    INVENTORY("inventory", "Inventaris", "Inventaris"),
+    GALLERY("gallery", "Galeri", "Galeri"),
+    SETTINGS("settings", "Pengaturan", "Pengaturan")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserWorkspace(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val workspaceInitialized: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StaffAccount(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val username: String = "",
+    val pinCode: String = "",
+    val fullName: String = "",
+    val role: String = AppRole.ANGGOTA.name,
+    val linkedMemberId: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val appRole: AppRole get() = AppRole.fromRaw(role)
+
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("username", username.trim())
+        put("pinCode", pinCode.trim())
+        put("fullName", fullName.trim())
+        put("role", appRole.name)
+        if (linkedMemberId.isNotBlank()) put("linkedMemberId", linkedMemberId.trim())
+        put("active", active)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("username", username.trim())
+        put("pinCode", pinCode.trim())
+        put("fullName", fullName.trim())
+        put("role", appRole.name)
+        if (linkedMemberId.isNotBlank()) put("linkedMemberId", linkedMemberId.trim())
+        put("active", active)
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ScoutMember(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val nia: String = "",
+    val fullName: String = "",
+    val gender: String = "Putra",
+    val birthPlace: String = "",
+    val birthDate: String = "",
+    val className: String = "Kelas 5",
+    val regu: String = "Meong Congkok",
+    val roleInRegu: String = "Anggota",
+    val address: String = "",
+    val parentName: String = "",
+    val parentPhone: String = "",
+    val joinDate: String = "",
+    val status: String = "Aktif",
+    val photoUri: String = "",
+    val qrCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("nia", nia.trim())
+        put("fullName", fullName.trim())
+        put("gender", if (gender == "Putri") "Putri" else "Putra")
+        put("birthPlace", birthPlace.trim())
+        put("birthDate", birthDate.trim())
+        put("className", className.trim())
+        put("regu", if (regu == "Bougenville") "Bougenville" else "Meong Congkok")
+        put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" })
+        put("address", address.trim())
+        put("parentName", parentName.trim())
+        put("parentPhone", parentPhone.trim())
+        put("joinDate", joinDate.trim())
+        put("status", if (status in listOf("Aktif", "Tidak Aktif", "Alumni")) status else "Aktif")
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:${nia.trim()}" })
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("nia", nia.trim())
+        put("fullName", fullName.trim())
+        put("gender", if (gender == "Putri") "Putri" else "Putra")
+        put("birthPlace", birthPlace.trim())
+        put("birthDate", birthDate.trim())
+        put("className", className.trim())
+        put("regu", if (regu == "Bougenville") "Bougenville" else "Meong Congkok")
+        put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" })
+        put("address", address.trim())
+        put("parentName", parentName.trim())
+        put("parentPhone", parentPhone.trim())
+        put("joinDate", joinDate.trim())
+        put("status", if (status in listOf("Aktif", "Tidak Aktif", "Alumni")) status else "Aktif")
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:${nia.trim()}" })
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceSession(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val date: String = "",
+    val topic: String = "",
+    val reguFilter: String = "Semua",
+    val classFilter: String = "Semua",
+    val notes: String = "",
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("date", date.trim())
+        put("topic", topic.trim())
+        put("reguFilter", reguFilter.trim().ifBlank { "Semua" })
+        put("classFilter", classFilter.trim().ifBlank { "Semua" })
+        put("notes", notes.trim())
+        put("createdBy", createdBy.trim().ifBlank { "Pembina" })
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("date", date.trim())
+        put("topic", topic.trim())
+        put("reguFilter", reguFilter.trim().ifBlank { "Semua" })
+        put("classFilter", classFilter.trim().ifBlank { "Semua" })
+        put("notes", notes.trim())
+        put("createdBy", createdBy.trim().ifBlank { "Pembina" })
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val sessionId: String = "",
+    val memberId: String = "",
+    val date: String = "",
+    val status: String = AttendanceStatus.HADIR.name,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val attendanceStatus: AttendanceStatus get() = AttendanceStatus.fromRaw(status)
+
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("sessionId", sessionId.trim())
+        put("memberId", memberId.trim())
+        put("date", date.trim())
+        put("status", attendanceStatus.name)
+        put("note", note.trim())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("sessionId", sessionId.trim())
+        put("memberId", memberId.trim())
+        put("date", date.trim())
+        put("status", attendanceStatus.name)
+        put("note", note.trim())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LearningMaterial(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = "",
+    val description: String = "",
+    val objectives: String = "",
+    val content: String = "",
+    val videoUrl: String = "",
+    val completed: Boolean = false,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("title", title.trim())
+        put("category", category.trim())
+        put("description", description.trim())
+        put("objectives", objectives.trim())
+        put("content", content.trim())
+        if (videoUrl.isNotBlank()) put("videoUrl", videoUrl.trim())
+        put("completed", completed)
+        put("createdBy", createdBy.trim().ifBlank { "Pembina" })
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("title", title.trim())
+        put("category", category.trim())
+        put("description", description.trim())
+        put("objectives", objectives.trim())
+        put("content", content.trim())
+        if (videoUrl.isNotBlank()) put("videoUrl", videoUrl.trim())
+        put("completed", completed)
+        put("createdBy", createdBy.trim().ifBlank { "Pembina" })
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class QuizQuestion(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val category: String = "",
+    val questionType: String = "Pilihan Ganda",
+    val prompt: String = "",
+    val options: List<String> = emptyList(),
+    val correctAnswer: String = "",
+    val explanation: String = "",
+    val symbolHint: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("category", category.trim())
+        put("questionType", questionType.trim())
+        put("prompt", prompt.trim())
+        put("options", options.take(6))
+        put("correctAnswer", correctAnswer.trim())
+        put("explanation", explanation.trim())
+        if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class QuizAttempt(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val participantName: String = "",
+    val category: String = "",
+    val score: Long = 0L,
+    val totalQuestions: Long = 1L,
+    val durationSeconds: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "participantName" to participantName.trim(),
+        "category" to category.trim(),
+        "score" to score,
+        "totalQuestions" to totalQuestions,
+        "durationSeconds" to durationSeconds,
+        "createdAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AgendaEvent(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = "Latihan rutin",
+    val date: String = "",
+    val time: String = "",
+    val location: String = "",
+    val description: String = "",
+    val picName: String = "",
+    val participants: String = "",
+    val equipment: String = "",
+    val status: String = "Terjadwal",
+    val reminderEnabled: Boolean = true,
+    val documentationNote: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("title", title.trim())
+        put("category", category.trim())
+        put("date", date.trim())
+        put("time", time.trim())
+        put("location", location.trim())
+        put("description", description.trim())
+        put("picName", picName.trim())
+        put("participants", participants.trim())
+        put("equipment", equipment.trim())
+        put("status", status.trim())
+        put("reminderEnabled", reminderEnabled)
+        put("documentationNote", documentationNote.trim())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("title", title.trim())
+        put("category", category.trim())
+        put("date", date.trim())
+        put("time", time.trim())
+        put("location", location.trim())
+        put("description", description.trim())
+        put("picName", picName.trim())
+        put("participants", participants.trim())
+        put("equipment", equipment.trim())
+        put("status", status.trim())
+        put("reminderEnabled", reminderEnabled)
+        put("documentationNote", documentationNote.trim())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MemberAssessment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val memberId: String = "",
+    val date: String = "",
+    val periodLabel: String = "",
+    val characterScores: Map<String, Long> = emptyMap(),
+    val knowledgeScores: Map<String, Long> = emptyMap(),
+    val skillScores: Map<String, Long> = emptyMap(),
+    val averageScore: Double = 0.0,
+    val coachNotes: String = "",
+    val evaluatorName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "memberId" to memberId.trim(),
+        "date" to date.trim(),
+        "periodLabel" to periodLabel.trim(),
+        "characterScores" to characterScores,
+        "knowledgeScores" to knowledgeScores,
+        "skillScores" to skillScores,
+        "averageScore" to averageScore,
+        "coachNotes" to coachNotes.trim(),
+        "evaluatorName" to evaluatorName.trim(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Achievement(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val level: String = "",
+    val date: String = "",
+    val participantOrRegu: String = "",
+    val competitionCategory: String = "",
+    val rank: String = "",
+    val description: String = "",
+    val photoUri: String = "",
+    val certificateNote: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("title", title.trim())
+        put("level", level.trim())
+        put("date", date.trim())
+        put("participantOrRegu", participantOrRegu.trim())
+        put("competitionCategory", competitionCategory.trim())
+        put("rank", rank.trim())
+        put("description", description.trim())
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("certificateNote", certificateNote.trim())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("title", title.trim())
+        put("level", level.trim())
+        put("date", date.trim())
+        put("participantOrRegu", participantOrRegu.trim())
+        put("competitionCategory", competitionCategory.trim())
+        put("rank", rank.trim())
+        put("description", description.trim())
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("certificateNote", certificateNote.trim())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class InventoryItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val category: String = "",
+    val quantity: Long = 0L,
+    val availableQty: Long = 0L,
+    val condition: String = "Baik",
+    val purchaseDate: String = "",
+    val storageLocation: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "name" to name.trim(),
+        "category" to category.trim(),
+        "quantity" to quantity,
+        "availableQty" to availableQty.coerceIn(0L, quantity),
+        "condition" to condition.trim(),
+        "purchaseDate" to purchaseDate.trim(),
+        "storageLocation" to storageLocation.trim(),
+        "notes" to notes.trim(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "name" to name.trim(),
+        "category" to category.trim(),
+        "quantity" to quantity,
+        "availableQty" to availableQty.coerceIn(0L, quantity),
+        "condition" to condition.trim(),
+        "purchaseDate" to purchaseDate.trim(),
+        "storageLocation" to storageLocation.trim(),
+        "notes" to notes.trim(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class InventoryTransaction(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val itemId: String = "",
+    val itemName: String = "",
+    val txType: String = "MASUK",
+    val quantity: Long = 1L,
+    val borrowerOrNote: String = "",
+    val date: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "itemId" to itemId.trim(),
+        "itemName" to itemName.trim(),
+        "txType" to txType,
+        "quantity" to quantity.coerceAtLeast(1L),
+        "borrowerOrNote" to borrowerOrNote.trim(),
+        "date" to date.trim(),
+        "createdAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GalleryPhoto(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val date: String = "",
+    val description: String = "",
+    val category: String = "",
+    val photoUri: String = "",
+    val presetKey: String = "activity",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("title", title.trim())
+        put("date", date.trim())
+        put("description", description.trim())
+        put("category", category.trim())
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("presetKey", presetKey.trim())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("title", title.trim())
+        put("date", date.trim())
+        put("description", description.trim())
+        put("category", category.trim())
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("presetKey", presetKey.trim())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Announcement(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val body: String = "",
+    val author: String = "",
+    val date: String = "",
+    val pinned: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "title" to title.trim(),
+        "body" to body.trim(),
+        "author" to author.trim(),
+        "date" to date.trim(),
+        "pinned" to pinned,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "title" to title.trim(),
+        "body" to body.trim(),
+        "author" to author.trim(),
+        "date" to date.trim(),
+        "pinned" to pinned,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
