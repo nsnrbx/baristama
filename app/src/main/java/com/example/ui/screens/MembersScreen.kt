@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,6 +87,7 @@ import com.example.data.model.AppRole
 import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaEmblem
+import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
@@ -125,7 +128,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     var accountDialogSeed by remember { mutableStateOf<StaffAccount?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
 
-    val canEdit = activeRole != AppRole.ANGGOTA
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val isAdmin = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
     val primaryColor = MaterialTheme.colorScheme.primary
 
@@ -198,6 +201,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
             if (canEdit && selectedTab != 2) {
                 FloatingActionButton(
@@ -261,27 +265,21 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         }
 
                         item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                (listOf("Semua") + reguOptions).forEach { regu ->
-                                    FilterChip(
-                                        selected = reguFilter == regu,
-                                        onClick = { reguFilter = regu },
-                                        label = { Text(regu) }
-                                    )
-                                }
-                                listOf("Kelas 4", "Kelas 5", "Kelas 6").forEach { cls ->
-                                    FilterChip(
-                                        selected = classFilter == cls,
-                                        onClick = { classFilter = if (classFilter == cls) "Semua" else cls },
-                                        label = { Text(cls) }
-                                    )
-                                }
-                            }
+                            val reguFilterList = listOf("Semua") + reguOptions
+                            BaristamaScrollableTabs(
+                                tabs = reguFilterList.map { PillTabItem(it) },
+                                selectedIndex = reguFilterList.indexOf(reguFilter).coerceAtLeast(0),
+                                onSelect = { reguFilter = reguFilterList[it] }
+                            )
+                        }
+
+                        item {
+                            val classList = listOf("Semua", "Kelas 4", "Kelas 5", "Kelas 6")
+                            BaristamaScrollableTabs(
+                                tabs = classList.map { PillTabItem(if (it == "Semua") "Semua Kelas" else it) },
+                                selectedIndex = classList.indexOf(classFilter).coerceAtLeast(0),
+                                onSelect = { classFilter = classList[it] }
+                            )
                         }
 
                         item {
@@ -408,40 +406,82 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                             items(staffAccounts, key = { it.id }) { acc ->
                                 val linked = allMembers.firstOrNull { it.id == acc.linkedMemberId }
                                 Card(
+                                    shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(acc.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                            Text(
-                                                text = "Username: ${acc.username} • PIN: ${acc.pinCode}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = primaryColor,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = linked?.let { "NIA ${it.nia} • ${it.regu}" } ?: if (acc.active) "Status: Aktif" else "Status: Nonaktif",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        RoleBadgePill(acc.appRole)
-                                        if (isAdmin) {
-                                            IconButton(onClick = {
-                                                accountDialogSeed = acc
-                                                showAccountDialog = true
-                                            }) {
-                                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Akun")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = acc.fullName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Username: ${acc.username}  •  PIN: ${acc.pinCode}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = primaryColor,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = linked?.let { "NIA ${it.nia} • ${it.regu}" }
+                                                        ?: if (acc.active) "Status: Aktif" else "Status: Nonaktif",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            IconButton(onClick = { viewModel.deleteStaffAccount(acc.id) }) {
-                                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Akun", tint = MaterialTheme.colorScheme.error)
+                                            Spacer(Modifier.width(8.dp))
+                                            RoleBadgePill(acc.appRole)
+                                        }
+                                        if (isAdmin) {
+                                            HorizontalDivider(
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.End,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                TextButton(
+                                                    onClick = {
+                                                        accountDialogSeed = acc
+                                                        showAccountDialog = true
+                                                    },
+                                                    modifier = Modifier.heightIn(min = 40.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Edit Akun", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                                TextButton(
+                                                    onClick = { viewModel.deleteStaffAccount(acc.id) },
+                                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                    modifier = Modifier.heightIn(min = 40.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Hapus", style = MaterialTheme.typography.labelMedium)
+                                                }
                                             }
                                         }
                                     }
@@ -560,105 +600,220 @@ private fun MemberCardRow(
     onDelete: () -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val isPutra = member.regu.equals(reguPutraName, ignoreCase = true) || member.gender == "Putra"
+    val statusBg = if (member.status == "Aktif") StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val statusFg = if (member.status == "Aktif") StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onOpenCard),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (member.photoUri.isNotBlank()) {
-                AsyncImage(
-                    model = member.photoUri,
-                    contentDescription = member.fullName,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(if (member.regu == reguPutraName) primaryColor.copy(alpha = 0.14f) else ScoutGoldContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = member.fullName.take(2).uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (member.regu == reguPutraName) primaryColor else ScoutOnGoldContainer
+            // Top Info Row: Avatar + Full-width Student Name & Meta + Status Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (member.photoUri.isNotBlank()) {
+                    AsyncImage(
+                        model = member.photoUri,
+                        contentDescription = member.fullName,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape),
+                        contentScale = ContentScale.Crop
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (isPutra) primaryColor.copy(alpha = 0.14f) else ScoutGoldContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = member.fullName.trim().take(2).uppercase(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isPutra) primaryColor else ScoutOnGoldContainer
+                        )
+                    }
                 }
-            }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = member.fullName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${member.nia} • ${member.className} • ${member.regu}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = member.roleInRegu,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ScoutOnGoldContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            text = member.fullName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    Surface(color = StatusHadirContainer, shape = RoundedCornerShape(6.dp)) {
-                        Text(
-                            text = member.status,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusHadir,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    if (linkedAccount != null) {
-                        Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(color = statusBg, shape = RoundedCornerShape(999.dp)) {
                             Text(
-                                text = "@${linkedAccount.username}",
+                                text = member.status,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = primaryColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
+                        }
+                    }
+
+                    Text(
+                        text = "NIA ${member.nia} • ${member.className} • ${member.regu}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = member.roleInRegu,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = ScoutOnGoldContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (linkedAccount != null) {
+                            Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                                Text(
+                                    text = "@${linkedAccount.username}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = primaryColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (isAdmin) {
-                IconButton(onClick = onManagePin) {
-                    Icon(
-                        Icons.Rounded.Key,
-                        contentDescription = "Buat atau Edit Akun PIN",
-                        tint = if (linkedAccount != null) StatusHadir else primaryColor
-                    )
+            // Bottom Precision Action Strip (keeps top row wide, readable, and aligned)
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isAdmin) {
+                        Surface(
+                            color = if (linkedAccount != null) StatusHadirContainer else primaryColor.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onManagePin)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Key,
+                                    contentDescription = "Kelola Akun PIN",
+                                    tint = if (linkedAccount != null) StatusHadir else primaryColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (linkedAccount != null) "PIN Aktif" else "Buat PIN",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (linkedAccount != null) StatusHadir else primaryColor
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenCard)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCode2,
+                                contentDescription = "Kartu Digital & QR",
+                                tint = primaryColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Kartu QR",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
-            }
-            IconButton(onClick = onOpenCard) {
-                Icon(Icons.Rounded.QrCode2, contentDescription = "Kartu Digital & QR", tint = primaryColor)
-            }
-            if (canEdit) {
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Anggota")
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Hapus Anggota", tint = MaterialTheme.colorScheme.error)
+
+                if (canEdit) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit Anggota",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Hapus Anggota",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

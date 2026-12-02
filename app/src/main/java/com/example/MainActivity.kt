@@ -56,7 +56,7 @@ private fun AppContent() {
     // Allows Admin to lock the UI to the Login Screen for Scout Members without clearing Admin's synced cache,
     // and tracks active Username+PIN Member sessions cleanly without requiring Google Sign-In.
     var lockedToAuthScreen by remember { mutableStateOf(false) }
-    var preferredAuthTab by remember { mutableIntStateOf(0) }
+    var openAdminPortal by remember { mutableStateOf(false) }
     var activePinAccount by remember { mutableStateOf<StaffAccount?>(null) }
     var authScreenConfig by remember { mutableStateOf(portalCache.load().appConfig) }
 
@@ -90,13 +90,13 @@ private fun AppContent() {
                             authScreenConfig = portalCache.load().appConfig
                             activePinAccount = null
                             lockedToAuthScreen = true
-                            preferredAuthTab = 1
+                            openAdminPortal = false
                         },
                         onLockForMemberLogin = {
                             authScreenConfig = portalCache.load().appConfig
                             activePinAccount = null
                             lockedToAuthScreen = true
-                            preferredAuthTab = 1
+                            openAdminPortal = false
                         }
                     )
                 }
@@ -130,14 +130,14 @@ private fun AppContent() {
                             authScreenConfig = portalCache.load().appConfig
                             activePinAccount = null
                             lockedToAuthScreen = true
-                            preferredAuthTab = 0
+                            openAdminPortal = false
                             signOut(credentialManager, scope)
                         },
                         onLockForMemberLogin = {
                             authScreenConfig = portalCache.load().appConfig
                             activePinAccount = null
                             lockedToAuthScreen = true
-                            preferredAuthTab = 1
+                            openAdminPortal = false
                         }
                     )
                 }
@@ -147,7 +147,7 @@ private fun AppContent() {
         else -> {
             BaristamaTheme(appConfig = authScreenConfig) {
                 AuthScreen(
-                    initialTab = preferredAuthTab,
+                    initialAdminMode = openAdminPortal,
                     allowAutoGoogleSignIn = !lockedToAuthScreen && firebaseUser == null,
                     onConfigImported = { imported: BaristamaAppConfig ->
                         authScreenConfig = imported
@@ -155,10 +155,12 @@ private fun AppContent() {
                     onAdminGoogleSuccess = {
                         activePinAccount = null
                         lockedToAuthScreen = false
+                        openAdminPortal = false
                     },
                     onMemberPinSuccess = { staffAcc ->
                         activePinAccount = staffAcc
                         lockedToAuthScreen = false
+                        openAdminPortal = false
                     }
                 )
             }

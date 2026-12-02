@@ -1,12 +1,14 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -23,16 +26,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -43,10 +49,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,22 +84,17 @@ import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaEmblem
-import com.example.ui.components.BaristamaSegmentedTabs
-import com.example.ui.components.PillTabItem
 import com.example.ui.theme.LocalBaristamaConfig
-import com.example.ui.theme.ScoutCream
+import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
-import com.example.ui.theme.ScoutInk
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.ScoutRed
-import com.example.ui.theme.ScoutRedContainer
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.util.ExportUtils
 
 @Composable
 fun AuthScreen(
-    initialTab: Int = 0,
+    initialAdminMode: Boolean = false,
     allowAutoGoogleSignIn: Boolean = true,
     onConfigImported: (BaristamaAppConfig) -> Unit = {},
     onAdminGoogleSuccess: () -> Unit,
@@ -106,16 +107,23 @@ fun AuthScreen(
     val appConfig = LocalBaristamaConfig.current
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    // Student Username & PIN login is ALWAYS the default landing screen.
+    // Admin Google Sign-In is opened exclusively via the compact top-right Admin tab.
+    var isAdminPortal by remember(initialAdminMode) { mutableStateOf(initialAdminMode) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
-    // Member Username & PIN fields
     var username by remember { mutableStateOf("") }
     var pinCode by remember { mutableStateOf("") }
     var showPin by remember { mutableStateOf(false) }
     var cachedAccountCount by remember { mutableIntStateOf(portalCache.load().staffAccounts.count { it.active }) }
+
+    BackHandler(enabled = isAdminPortal) {
+        isAdminPortal = false
+        errorMessage = null
+        infoMessage = null
+    }
 
     val importAccountsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -141,8 +149,8 @@ fun AuthScreen(
         }
     }
 
-    LaunchedEffect(allowAutoGoogleSignIn) {
-        if (allowAutoGoogleSignIn) {
+    LaunchedEffect(isAdminPortal, allowAutoGoogleSignIn) {
+        if (isAdminPortal && allowAutoGoogleSignIn) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -158,22 +166,114 @@ fun AuthScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(primaryColor, primaryColor.copy(alpha = 0.78f), MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)
+                    listOf(
+                        primaryColor,
+                        primaryColor.copy(alpha = 0.80f),
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background
+                    )
                 )
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.Center
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
+        // Compact Admin / Student Switch Tab in Top-Right Corner
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!isAdminPortal) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.24f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, ScoutGold.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            isAdminPortal = true
+                            errorMessage = null
+                            infoMessage = null
+                        }
+                        .testTag("auth_tab_admin")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(ScoutGoldContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AdminPanelSettings,
+                                contentDescription = "Logo Khusus Admin",
+                                tint = ScoutOnGoldContainer,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Text(
+                            text = "Admin",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.24f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            isAdminPortal = false
+                            errorMessage = null
+                            infoMessage = null
+                        }
+                        .testTag("auth_tab_member")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Kembali ke Login Siswa",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Login Siswa",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        // Main Centered Content
         Column(
             modifier = Modifier
+                .align(Alignment.Center)
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 66.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(Modifier.height(4.dp))
             BaristamaEmblem(size = 86.dp)
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -215,19 +315,6 @@ fun AuthScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    BaristamaSegmentedTabs(
-                        tabs = listOf(
-                            PillTabItem("Admin (Google)", Icons.Rounded.AdminPanelSettings, "auth_tab_admin"),
-                            PillTabItem("Anggota (PIN)", Icons.Rounded.Badge, "auth_tab_member")
-                        ),
-                        selectedIndex = selectedTab,
-                        onSelect = {
-                            selectedTab = it
-                            errorMessage = null
-                            infoMessage = null
-                        }
-                    )
-
                     if (!infoMessage.isNullOrBlank()) {
                         Surface(
                             color = StatusHadirContainer,
@@ -259,32 +346,185 @@ fun AuthScreen(
                         }
                     }
 
-                    AnimatedContent(targetState = selectedTab, label = "auth_tab_content") { tab ->
-                        if (tab == 0) {
-                            // ADMIN GOOGLE SIGN-IN ONLY
+                    AnimatedContent(targetState = isAdminPortal, label = "auth_portal_mode") { adminMode ->
+                        if (!adminMode) {
+                            // PRIMARY STUDENT LANDING VIEW: USERNAME & PIN ONLY (NO GOOGLE SIGN-IN)
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_scout_hero),
-                                    contentDescription = "Kegiatan Pramuka Baristama",
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(primaryColor.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Badge,
+                                            contentDescription = "Login Anggota Pramuka",
+                                            tint = primaryColor
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Masuk Anggota Pramuka",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (cachedAccountCount > 0) {
+                                                "Gunakan Username & PIN dari Admin ($cachedAccountCount akun siap)"
+                                            } else {
+                                                "Masukkan Username dan PIN yang diberikan oleh Admin"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = username,
+                                    onValueChange = { username = it },
+                                    label = { Text("Username Anggota") },
+                                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                    singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(140.dp)
+                                        .testTag("member_username_input")
+                                )
+
+                                OutlinedTextField(
+                                    value = pinCode,
+                                    onValueChange = { pinCode = it.filter { ch -> ch.isLetterOrDigit() } },
+                                    label = { Text("PIN Login") },
+                                    leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showPin = !showPin }) {
+                                            Icon(
+                                                imageVector = if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = "Tampilkan PIN"
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("member_pin_input")
+                                )
+
+                                Button(
+                                    onClick = {
+                                        errorMessage = null
+                                        val matched = portalCache.authenticateMember(username, pinCode)
+                                        if (matched != null) {
+                                            onMemberPinSuccess(matched)
+                                        } else {
+                                            errorMessage = if (cachedAccountCount == 0) {
+                                                "Belum ada akun anggota di perangkat ini. Minta Admin membuat akun atau muat berkas akun (.json)."
+                                            } else {
+                                                "Username atau PIN tidak cocok, atau akun sedang nonaktif."
+                                            }
+                                        }
+                                    },
+                                    enabled = username.trim().length >= 2 && pinCode.trim().length >= 4,
+                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("member_pin_login_button")
+                                ) {
+                                    Icon(Icons.Rounded.Login, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Masuk dengan Username & PIN",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = { importAccountsLauncher.launch(arrayOf("application/json", "text/*")) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Muat Berkas Akun dari Admin (.json)")
+                                }
+                            }
+                        } else {
+                            // DEDICATED ADMIN GOOGLE SIGN-IN PORTAL (WITH SPECIAL ADMIN LOGO)
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    color = ScoutGoldContainer.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.5.dp, ScoutGold),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(primaryColor),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AdminPanelSettings,
+                                                contentDescription = "Logo Khusus Admin",
+                                                tint = ScoutGoldContainer,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Portal Khusus Admin",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ScoutOnGoldContainer
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VerifiedUser,
+                                                    contentDescription = null,
+                                                    tint = primaryColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Akses Administrator & Pembina Gudep dengan Akun Google resmi.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ScoutOnGoldContainer.copy(alpha = 0.85f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_scout_hero),
+                                    contentDescription = "Kegiatan Pramuka ${appConfig.appName}",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(124.dp)
                                         .clip(RoundedCornerShape(16.dp)),
                                     contentScale = ContentScale.Crop
                                 )
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = "Portal Admin & Pembina Gudep",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ScoutInk
-                                    )
-                                    Text(
-                                        text = "Masuk dengan Akun Google resmi Admin untuk mengelola data anggota, absensi latihan, penilaian, rekap laporan, serta membuat Username & PIN siswa.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
 
                                 Button(
                                     onClick = {
@@ -330,109 +570,6 @@ fun AuthScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                }
-                            }
-                        } else {
-                            // SCOUT MEMBER USERNAME & PIN LOGIN (NO GOOGLE SIGN-IN)
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(
-                                    color = ScoutRedContainer.copy(alpha = 0.65f),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Portal Khusus Anggota Pramuka (Siswa)",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = ScoutRed
-                                        )
-                                        Text(
-                                            text = if (cachedAccountCount > 0) {
-                                                "Tersedia $cachedAccountCount akun anggota aktif. Masuk menggunakan Username dan PIN yang diberikan oleh Admin."
-                                            } else {
-                                                "Belum ada akun anggota tersinkron di perangkat ini. Minta Admin masuk terlebih dahulu untuk membuat Username & PIN Anda."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = ScoutInk
-                                        )
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = username,
-                                    onValueChange = { username = it },
-                                    label = { Text("Username Anggota") },
-                                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("member_username_input")
-                                )
-
-                                OutlinedTextField(
-                                    value = pinCode,
-                                    onValueChange = { pinCode = it.filter { ch -> ch.isLetterOrDigit() } },
-                                    label = { Text("PIN Login") },
-                                    leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                                    trailingIcon = {
-                                        IconButton(onClick = { showPin = !showPin }) {
-                                            Icon(
-                                                imageVector = if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                contentDescription = "Tampilkan PIN"
-                                            )
-                                        }
-                                    },
-                                    visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("member_pin_input")
-                                )
-
-                                Button(
-                                    onClick = {
-                                        errorMessage = null
-                                        val matched = portalCache.authenticateMember(username, pinCode)
-                                        if (matched != null) {
-                                            onMemberPinSuccess(matched)
-                                        } else {
-                                            errorMessage = if (cachedAccountCount == 0) {
-                                                "Belum ada akun anggota di perangkat ini. Hubungi Admin Gudep untuk menyiapkan akun atau muat berkas sinkronisasi."
-                                            } else {
-                                                "Username atau PIN tidak cocok, atau akun sedang nonaktif."
-                                            }
-                                        }
-                                    },
-                                    enabled = username.trim().length >= 2 && pinCode.trim().length >= 4,
-                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("member_pin_login_button")
-                                ) {
-                                    Icon(Icons.Rounded.Login, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "Masuk dengan Username & PIN",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = { importAccountsLauncher.launch(arrayOf("application/json", "text/*")) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Muat Berkas Akun dari Admin (.json)")
                                 }
                             }
                         }
