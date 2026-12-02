@@ -36,6 +36,11 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class OnlineMemberSession(
+    val account: StaffAccount,
+    val hostUserId: String
+)
+
 class BaristamaRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -52,13 +57,71 @@ class BaristamaRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
+    fun computeMemberLoginKey(username: String, pinCode: String): String {
+        val normalized = "${username.trim().lowercase()}|${pinCode.trim()}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun authenticateMemberOnline(
+        username: String,
+        pinCode: String
+    ): Result<OnlineMemberSession?> {
+        val cleanUser = username.trim()
+        val cleanPin = pinCode.trim()
+        if (cleanUser.length < 2 || cleanPin.length < 4) return Result.success(null)
+        val loginKey = computeMemberLoginKey(cleanUser, cleanPin)
+        val path = "memberLogins/$loginKey"
+        return try {
+            val snap = db.collection("memberLogins").document(loginKey).get().await()
+            if (!snap.exists()) return Result.success(null)
+            val active = snap.getBoolean("active") ?: false
+            val hostUserId = snap.getString("hostUserId").orEmpty()
+            val staffId = snap.getString("staffId").orEmpty()
+            val uname = snap.getString("username").orEmpty().ifBlank { cleanUser }
+            val fullName = snap.getString("fullName").orEmpty().ifBlank { uname }
+            val role = snap.getString("role").orEmpty().ifBlank { "ANGGOTA" }
+            val linkedMemberId = snap.getString("linkedMemberId").orEmpty()
+            if (!active || hostUserId.isBlank()) {
+                Result.success(null)
+            } else {
+                Result.success(
+                    OnlineMemberSession(
+                        account = StaffAccount(
+                            id = staffId,
+                            userId = hostUserId,
+                            username = uname,
+                            pinCode = cleanPin,
+                            fullName = fullName,
+                            role = role,
+                            linkedMemberId = linkedMemberId,
+                            active = active
+                        ),
+                        hostUserId = hostUserId
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
     private fun <T> observeSubcollection(
         uid: String,
         collectionName: String,
-        clazz: Class<T>
+        clazz: Class<T>,
+        requireOwnerAuth: Boolean = true
     ): Flow<List<T>> = flow {
+        if (uid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
         val currentUid = auth.currentUser?.uid
-        if (currentUid.isNullOrBlank() || currentUid != uid) {
+        if (requireOwnerAuth && (currentUid.isNullOrBlank() || currentUid != uid)) {
             emit(emptyList())
             return@flow
         }
@@ -78,7 +141,7 @@ class BaristamaRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -86,50 +149,80 @@ class BaristamaRepository(
         )
     }
 
+    fun observeSingleMember(uid: String, memberId: String): Flow<List<ScoutMember>> = flow {
+        if (uid.isBlank() || memberId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/members/$memberId"
+        emitAll(
+            userDoc(uid).collection("members").document(memberId)
+                .snapshots()
+                .map { snapshot ->
+                    val member = snapshot.toObject(
+                        ScoutMember::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    listOfNotNull(member)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeStaffAccounts(uid: String): Flow<List<StaffAccount>> =
-        observeSubcollection(uid, "staffAccounts", StaffAccount::class.java)
+        observeSubcollection(uid, "staffAccounts", StaffAccount::class.java, requireOwnerAuth = true)
 
     fun observeMembers(uid: String): Flow<List<ScoutMember>> =
-        observeSubcollection(uid, "members", ScoutMember::class.java)
+        observeSubcollection(uid, "members", ScoutMember::class.java, requireOwnerAuth = true)
 
     fun observeAttendanceSessions(uid: String): Flow<List<AttendanceSession>> =
-        observeSubcollection(uid, "attendanceSessions", AttendanceSession::class.java)
+        observeSubcollection(uid, "attendanceSessions", AttendanceSession::class.java, requireOwnerAuth = true)
 
     fun observeAttendanceRecords(uid: String): Flow<List<AttendanceRecord>> =
-        observeSubcollection(uid, "attendanceRecords", AttendanceRecord::class.java)
+        observeSubcollection(uid, "attendanceRecords", AttendanceRecord::class.java, requireOwnerAuth = true)
 
-    fun observeLearningMaterials(uid: String): Flow<List<LearningMaterial>> =
-        observeSubcollection(uid, "learningMaterials", LearningMaterial::class.java)
+    fun observeLearningMaterials(uid: String, allowStudentRead: Boolean = false): Flow<List<LearningMaterial>> =
+        observeSubcollection(uid, "learningMaterials", LearningMaterial::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeQuizQuestions(uid: String): Flow<List<QuizQuestion>> =
-        observeSubcollection(uid, "quizQuestions", QuizQuestion::class.java)
+    fun observeQuizQuestions(uid: String, allowStudentRead: Boolean = false): Flow<List<QuizQuestion>> =
+        observeSubcollection(uid, "quizQuestions", QuizQuestion::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeQuizAttempts(uid: String): Flow<List<QuizAttempt>> =
-        observeSubcollection(uid, "quizAttempts", QuizAttempt::class.java)
+    fun observeQuizAttempts(uid: String, allowStudentRead: Boolean = false): Flow<List<QuizAttempt>> =
+        observeSubcollection(uid, "quizAttempts", QuizAttempt::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeAgendaEvents(uid: String): Flow<List<AgendaEvent>> =
-        observeSubcollection(uid, "agendaEvents", AgendaEvent::class.java)
+    fun observeAgendaEvents(uid: String, allowStudentRead: Boolean = false): Flow<List<AgendaEvent>> =
+        observeSubcollection(uid, "agendaEvents", AgendaEvent::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeAssessments(uid: String): Flow<List<MemberAssessment>> =
-        observeSubcollection(uid, "assessments", MemberAssessment::class.java)
+    fun observeAssessments(uid: String, allowStudentRead: Boolean = false): Flow<List<MemberAssessment>> =
+        observeSubcollection(uid, "assessments", MemberAssessment::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeAchievements(uid: String): Flow<List<Achievement>> =
-        observeSubcollection(uid, "achievements", Achievement::class.java)
+    fun observeAchievements(uid: String, allowStudentRead: Boolean = false): Flow<List<Achievement>> =
+        observeSubcollection(uid, "achievements", Achievement::class.java, requireOwnerAuth = !allowStudentRead)
 
     fun observeInventoryItems(uid: String): Flow<List<InventoryItem>> =
-        observeSubcollection(uid, "inventoryItems", InventoryItem::class.java)
+        observeSubcollection(uid, "inventoryItems", InventoryItem::class.java, requireOwnerAuth = true)
 
     fun observeInventoryTransactions(uid: String): Flow<List<InventoryTransaction>> =
-        observeSubcollection(uid, "inventoryTransactions", InventoryTransaction::class.java)
+        observeSubcollection(uid, "inventoryTransactions", InventoryTransaction::class.java, requireOwnerAuth = true)
 
-    fun observeGalleryPhotos(uid: String): Flow<List<GalleryPhoto>> =
-        observeSubcollection(uid, "galleryPhotos", GalleryPhoto::class.java)
+    fun observeGalleryPhotos(uid: String, allowStudentRead: Boolean = false): Flow<List<GalleryPhoto>> =
+        observeSubcollection(uid, "galleryPhotos", GalleryPhoto::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeAnnouncements(uid: String): Flow<List<Announcement>> =
-        observeSubcollection(uid, "announcements", Announcement::class.java)
+    fun observeAnnouncements(uid: String, allowStudentRead: Boolean = false): Flow<List<Announcement>> =
+        observeSubcollection(uid, "announcements", Announcement::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeAppConfig(uid: String): Flow<List<BaristamaAppConfig>> =
-        observeSubcollection(uid, "appConfig", BaristamaAppConfig::class.java)
+    fun observeAppConfig(uid: String, allowStudentRead: Boolean = false): Flow<List<BaristamaAppConfig>> =
+        observeSubcollection(uid, "appConfig", BaristamaAppConfig::class.java, requireOwnerAuth = !allowStudentRead)
 
     suspend fun saveAppConfig(config: BaristamaAppConfig): Result<Unit> {
         val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/appConfig/main"
@@ -164,6 +257,7 @@ class BaristamaRepository(
             val workspace = snap.toObject(UserWorkspace::class.java)
             if (workspace != null && workspace.workspaceInitialized) {
                 purgeLegacyDemoRecordsIfPresent(uid)
+                syncAllMemberLoginsForUser(uid)
                 return Result.success(Unit)
             }
             seedAllDemoData(uid, displayName, email)
@@ -338,19 +432,103 @@ class BaristamaRepository(
         }
     }
 
+    private suspend fun upsertMemberLoginIndex(
+        uid: String,
+        staffId: String,
+        account: StaffAccount
+    ) {
+        val loginKey = computeMemberLoginKey(account.username, account.pinCode)
+        val loginRef = db.collection("memberLogins").document(loginKey)
+        val existing = runCatching { loginRef.get().await() }.getOrNull()
+        val payload = buildMap<String, Any> {
+            put("hostUserId", uid)
+            put("staffId", staffId)
+            put("username", account.username.trim())
+            put("fullName", account.fullName.trim())
+            put("role", account.appRole.name)
+            if (account.linkedMemberId.isNotBlank()) put("linkedMemberId", account.linkedMemberId.trim())
+            else if (existing?.exists() == true) put("linkedMemberId", "")
+            put("active", account.active)
+            if (existing?.exists() != true) {
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+        if (existing?.exists() == true) {
+            val updateMap = payload.toMutableMap().apply { remove("hostUserId") }
+            loginRef.update(updateMap).await()
+        } else {
+            loginRef.set(payload).await()
+        }
+    }
+
+    suspend fun syncAllMemberLoginsForUser(uid: String) {
+        runCatching {
+            val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
+            staffDocs.documents.forEach { doc ->
+                val acc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                if (acc.username.trim().length >= 2 && acc.pinCode.trim().length >= 4) {
+                    runCatching { upsertMemberLoginIndex(uid, doc.id, acc) }
+                }
+            }
+        }
+    }
+
     // Staff Accounts
     suspend fun saveStaffAccount(account: StaffAccount): Result<Unit> {
         require(account.username.trim().length >= 2) { "Username minimal 2 karakter" }
         require(account.pinCode.trim().length >= 4) { "PIN minimal 4 karakter" }
         require(account.fullName.trim().length >= 2) { "Nama lengkap minimal 2 karakter" }
-        return if (account.id.isBlank()) {
-            createDoc("staffAccounts", { uid -> account.toCreateMap(uid) }).map { }
-        } else {
-            updateDoc("staffAccounts", account.id, account.toUpdateMap())
+        return try {
+            val uid = requireUserId()
+            if (account.id.isBlank()) {
+                val docRef = userDoc(uid).collection("staffAccounts").document()
+                docRef.set(account.toCreateMap(uid)).await()
+                upsertMemberLoginIndex(uid, docRef.id, account)
+            } else {
+                val docRef = userDoc(uid).collection("staffAccounts").document(account.id)
+                val oldSnap = runCatching { docRef.get().await() }.getOrNull()
+                val oldUsername = oldSnap?.getString("username").orEmpty()
+                val oldPin = oldSnap?.getString("pinCode").orEmpty()
+                docRef.update(account.toUpdateMap()).await()
+                if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
+                    val oldKey = computeMemberLoginKey(oldUsername, oldPin)
+                    val newKey = computeMemberLoginKey(account.username, account.pinCode)
+                    if (oldKey != newKey) {
+                        runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
+                    }
+                }
+                upsertMemberLoginIndex(uid, account.id, account)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/staffAccounts")
+            Result.failure(e)
         }
     }
 
-    suspend fun deleteStaffAccount(id: String): Result<Unit> = deleteDoc("staffAccounts", id)
+    suspend fun deleteStaffAccount(id: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val docRef = userDoc(uid).collection("staffAccounts").document(id)
+            val oldSnap = runCatching { docRef.get().await() }.getOrNull()
+            val oldUsername = oldSnap?.getString("username").orEmpty()
+            val oldPin = oldSnap?.getString("pinCode").orEmpty()
+            if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
+                val oldKey = computeMemberLoginKey(oldUsername, oldPin)
+                runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
+            }
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/staffAccounts/$id")
+            Result.failure(e)
+        }
+    }
 
     // Members
     suspend fun saveMember(member: ScoutMember): Result<Unit> {
@@ -469,8 +647,20 @@ class BaristamaRepository(
 
     suspend fun deleteQuizQuestion(id: String): Result<Unit> = deleteDoc("quizQuestions", id)
 
-    suspend fun saveQuizAttempt(attempt: QuizAttempt): Result<Unit> =
-        createDoc("quizAttempts", { uid -> attempt.toCreateMap(uid) }).map { }
+    suspend fun saveQuizAttempt(attempt: QuizAttempt, hostUidOverride: String = ""): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: hostUidOverride.trim()
+        if (uid.isBlank()) return Result.failure(IllegalStateException("Workspace belum terhubung."))
+        val docRef = userDoc(uid).collection("quizAttempts").document()
+        return try {
+            docRef.set(attempt.toCreateMap(uid)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
 
     // Agenda
     suspend fun saveAgendaEvent(event: AgendaEvent): Result<Unit> {

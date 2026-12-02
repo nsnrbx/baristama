@@ -80,6 +80,22 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMemberLogin(data) {
+      return isReqStr(data, 'hostUserId', 1, 128) &&
+             isReqStr(data, 'staffId', 1, 128) &&
+             isReqStr(data, 'username', 2, 60) &&
+             isReqStr(data, 'fullName', 2, 120) &&
+             (data.role in ['ADMIN', 'PEMBINA', 'ANGGOTA']) &&
+             isOptStr(data, 'linkedMemberId', 128) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function workspaceExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
     function isValidScoutMember(data, userId) {
       return data.userId == userId &&
              isReqStr(data, 'nia', 2, 40) &&
@@ -296,6 +312,24 @@ service cloud.firestore {
       allow delete: if isValidId(adminId) && isAdmin();
     }
 
+    match /memberLogins/{loginKey} {
+      allow get: if isValidId(loginKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(loginKey) && isSignedIn() &&
+                       (isOwner(incoming().hostUserId) || isAdmin()) &&
+                       incoming().keys().hasAll(['hostUserId', 'staffId', 'username', 'fullName', 'role', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostUserId', 'staffId', 'username', 'fullName', 'role', 'linkedMemberId', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidMemberLogin(incoming());
+      allow update: if isValidId(loginKey) && isSignedIn() &&
+                       (isOwner(existing().hostUserId) || isAdmin()) &&
+                       incoming().hostUserId == existing().hostUserId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['staffId', 'username', 'fullName', 'role', 'linkedMemberId', 'active', 'updatedAt']) &&
+                       isValidMemberLogin(incoming());
+      allow delete: if isValidId(loginKey) && isSignedIn() &&
+                       (isOwner(existing().hostUserId) || isAdmin());
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -324,7 +358,7 @@ service cloud.firestore {
       }
 
       match /members/{memberId} {
-        allow get: if isValidId(userId) && isValidId(memberId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(memberId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId) && isValidId(memberId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'nia', 'fullName', 'gender', 'className', 'regu', 'roleInRegu', 'status', 'qrCode', 'createdAt', 'updatedAt']) &&
@@ -366,8 +400,8 @@ service cloud.firestore {
       }
 
       match /learningMaterials/{materialId} {
-        allow get: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'title', 'category', 'description', 'objectives', 'content', 'completed', 'createdBy', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'title', 'category', 'description', 'objectives', 'content', 'videoUrl', 'completed', 'createdBy', 'createdAt', 'updatedAt']) &&
@@ -380,8 +414,8 @@ service cloud.firestore {
       }
 
       match /quizQuestions/{questionId} {
-        allow get: if isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'symbolHint', 'createdAt', 'updatedAt']) &&
@@ -394,9 +428,9 @@ service cloud.firestore {
       }
 
       match /quizAttempts/{attemptId} {
-        allow get: if isValidId(userId) && isValidId(attemptId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow create: if isValidId(userId) && isValidId(attemptId) && (isOwner(userId) || isAdmin()) &&
+        allow get: if isValidId(userId) && isValidId(attemptId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow create: if isValidId(userId) && isValidId(attemptId) && (isOwner(userId) || isAdmin() || workspaceExists(userId)) &&
                          incoming().keys().hasAll(['userId', 'participantName', 'category', 'score', 'totalQuestions', 'durationSeconds', 'createdAt']) &&
                          incoming().keys().hasOnly(['userId', 'participantName', 'category', 'score', 'totalQuestions', 'durationSeconds', 'createdAt']) &&
                          isValidQuizAttempt(incoming(), userId);
@@ -405,8 +439,8 @@ service cloud.firestore {
       }
 
       match /agendaEvents/{eventId} {
-        allow get: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(eventId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'title', 'category', 'date', 'time', 'location', 'picName', 'status', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'title', 'category', 'date', 'time', 'location', 'description', 'picName', 'participants', 'equipment', 'status', 'reminderEnabled', 'documentationNote', 'createdAt', 'updatedAt']) &&
@@ -419,8 +453,8 @@ service cloud.firestore {
       }
 
       match /assessments/{assessmentId} {
-        allow get: if isValidId(userId) && isValidId(assessmentId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(assessmentId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(assessmentId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'memberId', 'date', 'periodLabel', 'characterScores', 'knowledgeScores', 'skillScores', 'averageScore', 'evaluatorName', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'memberId', 'date', 'periodLabel', 'characterScores', 'knowledgeScores', 'skillScores', 'averageScore', 'coachNotes', 'evaluatorName', 'createdAt', 'updatedAt']) &&
@@ -433,8 +467,8 @@ service cloud.firestore {
       }
 
       match /achievements/{achievementId} {
-        allow get: if isValidId(userId) && isValidId(achievementId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(achievementId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(achievementId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'description', 'photoUri', 'certificateNote', 'createdAt', 'updatedAt']) &&
@@ -472,8 +506,8 @@ service cloud.firestore {
       }
 
       match /galleryPhotos/{photoId} {
-        allow get: if isValidId(userId) && isValidId(photoId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(photoId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(photoId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'title', 'date', 'category', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'title', 'date', 'description', 'category', 'photoUri', 'presetKey', 'createdAt', 'updatedAt']) &&
@@ -486,8 +520,8 @@ service cloud.firestore {
       }
 
       match /announcements/{announcementId} {
-        allow get: if isValidId(userId) && isValidId(announcementId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(announcementId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(announcementId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'title', 'body', 'author', 'date', 'pinned', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'title', 'body', 'author', 'date', 'pinned', 'createdAt', 'updatedAt']) &&
@@ -500,8 +534,8 @@ service cloud.firestore {
       }
 
       match /appConfig/{configId} {
-        allow get: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&

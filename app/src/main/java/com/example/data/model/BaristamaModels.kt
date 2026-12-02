@@ -91,7 +91,7 @@ data class StaffAccount(
         put("pinCode", pinCode.trim())
         put("fullName", fullName.trim())
         put("role", appRole.name)
-        if (linkedMemberId.isNotBlank()) put("linkedMemberId", linkedMemberId.trim())
+        put("linkedMemberId", linkedMemberId.trim())
         put("active", active)
         put("updatedAt", FieldValue.serverTimestamp())
     }

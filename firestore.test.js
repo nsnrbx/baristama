@@ -493,3 +493,205 @@ test("All secondary collections accept valid Kotlin payloads and enforce constra
     })
   );
 });
+
+test("memberLogins allows owner/admin writes, unauthenticated single get, and denies unauthenticated list or tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "InsanBarjui@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 4000);
+  const updated = new Date(Date.now() - 1000);
+  const loginKey = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+
+  // Owner creates memberLogin index document
+  await assertSucceeds(
+    aliceDb.collection("memberLogins").doc(loginKey).set({
+      hostUserId: ALICE_UID,
+      staffId: "st_student_1",
+      username: "raka22",
+      fullName: "Raka Pratama",
+      role: "ANGGOTA",
+      linkedMemberId: "mem_1",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Unauthenticated student can fetch exact hashed loginKey (get), but cannot list collection
+  await assertSucceeds(unauthDb.collection("memberLogins").doc(loginKey).get());
+  await assertFails(unauthDb.collection("memberLogins").get());
+  await assertFails(bobDb.collection("memberLogins").get());
+  await assertSucceeds(adminDb.collection("memberLogins").get());
+
+  // Unauthenticated or cross-user writes/deletes fail
+  await assertFails(
+    unauthDb.collection("memberLogins").doc(loginKey).update({
+      active: false,
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    bobDb.collection("memberLogins").doc(loginKey).update({
+      fullName: "Hijacked",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(bobDb.collection("memberLogins").doc(loginKey).delete());
+
+  // Owner updates and deletes cleanly
+  await assertSucceeds(
+    aliceDb.collection("memberLogins").doc(loginKey).update({
+      fullName: "Raka Pratama Putra",
+      linkedMemberId: "",
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("memberLogins").doc(loginKey).delete());
+});
+
+test("Verified online student portal allows scoped reads and quiz attempt creation while blocking admin rosters and writes", async () => {
+  const past = new Date(Date.now() - 5000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Admin Gudep",
+      workspaceInitialized: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("members")
+      .doc("mem_1")
+      .set({
+        userId: ALICE_UID,
+        nia: "22119-001",
+        fullName: "Raka Pratama",
+        gender: "Putra",
+        className: "Kelas 5",
+        regu: "Meong Congkok",
+        roleInRegu: "Pinru",
+        status: "Aktif",
+        qrCode: "BARISTAMA:22119-001",
+        createdAt: past,
+        updatedAt: past,
+      });
+    await db
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("staffAccounts")
+      .doc("st_1")
+      .set({
+        userId: ALICE_UID,
+        username: "raka22",
+        pinCode: "1234",
+        fullName: "Raka Pratama",
+        role: "ANGGOTA",
+        linkedMemberId: "mem_1",
+        active: true,
+        createdAt: past,
+        updatedAt: past,
+      });
+    await db
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("learningMaterials")
+      .doc("mat_1")
+      .set({
+        userId: ALICE_UID,
+        title: "Kode Morse",
+        category: "B. Keterampilan & Teknik",
+        description: "Dasar sandi morse",
+        objectives: "Membaca huruf dasar morse",
+        content: "A = .-",
+        completed: false,
+        createdBy: "Pembina",
+        createdAt: past,
+        updatedAt: past,
+      });
+    await db
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("appConfig")
+      .doc("default_config")
+      .set({
+        userId: ALICE_UID,
+        appName: "Baristama",
+        appSubtitle: "Sistem Pramuka",
+        schoolName: "SDN Kencana Indah 02",
+        gudepNumber: "22.119-22.120",
+        kwarranName: "Rancaekek",
+        reguPutraName: "Meong Congkok",
+        reguPutriName: "Bougenville",
+        tagline: "Pramuka Aktif",
+        themeColorKey: "MERAH",
+        themeMode: "SYSTEM",
+        studentAllowLearning: true,
+        studentAllowQuiz: true,
+        studentAllowAgenda: true,
+        studentAllowAssessment: true,
+        studentAllowAchievements: true,
+        studentAllowGallery: true,
+        studentAllowQrCard: true,
+        createdAt: past,
+        updatedAt: past,
+      });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceBase = unauthDb.collection("users").doc(ALICE_UID);
+
+  // Scoped single member get succeeds (linked KTA), full roster list fails
+  await assertSucceeds(aliceBase.collection("members").doc("mem_1").get());
+  await assertFails(aliceBase.collection("members").get());
+
+  // Admin-only collections remain strictly blocked
+  await assertFails(aliceBase.collection("staffAccounts").get());
+  await assertFails(aliceBase.collection("staffAccounts").doc("st_1").get());
+  await assertFails(aliceBase.collection("attendanceSessions").get());
+  await assertFails(aliceBase.collection("attendanceRecords").get());
+  await assertFails(aliceBase.collection("inventoryItems").get());
+
+  // Student-portal public workspace collections can be read when workspace exists
+  await assertSucceeds(aliceBase.collection("learningMaterials").get());
+  await assertSucceeds(aliceBase.collection("appConfig").get());
+  await assertSucceeds(aliceBase.collection("agendaEvents").get());
+  await assertSucceeds(aliceBase.collection("assessments").get());
+
+  // Student can submit quizAttempts, cannot update/delete or tamper with admin collections
+  await assertSucceeds(
+    aliceBase.collection("quizAttempts").doc("qa_student_1").set({
+      userId: ALICE_UID,
+      participantName: "Raka Pratama",
+      category: "Pengetahuan kepramukaan",
+      score: 80,
+      totalQuestions: 10,
+      durationSeconds: 95,
+      createdAt: past,
+    })
+  );
+  await assertFails(
+    aliceBase.collection("quizAttempts").doc("qa_student_1").delete()
+  );
+  await assertFails(
+    aliceBase.collection("learningMaterials").doc("mat_1").update({
+      title: "Tampered",
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    aliceBase.collection("appConfig").doc("default_config").update({
+      appName: "Tampered",
+      updatedAt: past,
+    })
+  );
+});
+

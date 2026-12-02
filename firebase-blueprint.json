@@ -42,6 +42,23 @@
       },
       "required": ["userId", "username", "pinCode", "fullName", "role", "active", "createdAt", "updatedAt"]
     },
+    "MemberLogin": {
+      "title": "MemberLogin",
+      "description": "SHA-256 keyed online lookup record enabling PIN-based member login across devices",
+      "type": "object",
+      "properties": {
+        "hostUserId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "username": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "PEMBINA", "ANGGOTA"] },
+        "linkedMemberId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostUserId", "staffId", "username", "fullName", "role", "active", "createdAt", "updatedAt"]
+    },
     "ScoutMember": {
       "title": "ScoutMember",
       "description": "Scout member profile for SDN Kencana Indah 02",
@@ -289,6 +306,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Admin role grants"
+    },
+    "/memberLogins/{loginKey}": {
+      "schema": { "$ref": "#/entities/MemberLogin" },
+      "description": "SHA-256 keyed lookup index for online student/pembina username+PIN login"
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },

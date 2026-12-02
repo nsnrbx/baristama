@@ -90,18 +90,26 @@ class BaristamaViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val cacheLock = Any()
     private val _cachedSnapshot = MutableStateFlow(portalCache.load())
+
+    private fun updatePortalSnapshot(transform: (CachedPortalSnapshot) -> CachedPortalSnapshot) {
+        synchronized(cacheLock) {
+            val updated = transform(_cachedSnapshot.value)
+            _cachedSnapshot.value = updated
+            portalCache.save(updated)
+        }
+    }
 
     private fun <T> Flow<List<T>>.toSafeStateFlow(
         tag: String,
+        allowOnlineRead: Boolean = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector: (CachedPortalSnapshot) -> List<T>,
         onSync: (CachedPortalSnapshot, List<T>) -> CachedPortalSnapshot
     ): StateFlow<UiState<List<T>>> {
-        return if (currentUserId.isNotBlank()) {
+        return if (allowOnlineRead && currentUserId.isNotBlank()) {
             this.map<List<T>, UiState<List<T>>> { list ->
-                val updated = onSync(_cachedSnapshot.value, list)
-                _cachedSnapshot.value = updated
-                portalCache.save(updated)
+                updatePortalSnapshot { snap -> onSync(snap, list) }
                 UiState.Success(list)
             }.catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -110,11 +118,16 @@ class BaristamaViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
                 Log.w("BaristamaVM", "Error observing $tag", rootError)
-                emit(UiState.Error(rootError.message ?: "Gagal memuat $tag"))
+                val cached = cacheSelector(_cachedSnapshot.value)
+                if (cached.isNotEmpty()) {
+                    emit(UiState.Success(cached))
+                } else {
+                    emit(UiState.Error(rootError.message ?: "Gagal memuat $tag"))
+                }
             }.stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
+                initialValue = UiState.Success(cacheSelector(_cachedSnapshot.value))
             )
         } else {
             _cachedSnapshot
@@ -131,84 +144,108 @@ class BaristamaViewModel(
 
     val staffAccountsState = repository.observeStaffAccounts(currentUserId).toSafeStateFlow(
         tag = "akun",
+        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.staffAccounts },
         onSync = { snap, list -> snap.copy(hostUserId = currentUserId, hostAdminName = userDisplayName, staffAccounts = list) }
     )
-    val membersState = repository.observeMembers(currentUserId).toSafeStateFlow(
-        tag = "anggota",
-        cacheSelector = { it.members },
-        onSync = { snap, list -> snap.copy(members = list) }
-    )
+    val membersState = if (isMemberPinSession) {
+        repository.observeSingleMember(currentUserId, initialPinAccount?.linkedMemberId.orEmpty()).toSafeStateFlow(
+            tag = "profil anggota",
+            allowOnlineRead = currentUserId.isNotBlank() && !initialPinAccount?.linkedMemberId.isNullOrBlank(),
+            cacheSelector = { it.members },
+            onSync = { snap, list ->
+                if (list.isEmpty()) snap
+                else snap.copy(members = (snap.members.filterNot { m -> m.id == list.first().id } + list))
+            }
+        )
+    } else {
+        repository.observeMembers(currentUserId).toSafeStateFlow(
+            tag = "anggota",
+            allowOnlineRead = currentUserId.isNotBlank(),
+            cacheSelector = { it.members },
+            onSync = { snap, list -> snap.copy(members = list) }
+        )
+    }
     val sessionsState = repository.observeAttendanceSessions(currentUserId).toSafeStateFlow(
         tag = "sesi absensi",
+        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.sessions },
         onSync = { snap, list -> snap.copy(sessions = list) }
     )
     val recordsState = repository.observeAttendanceRecords(currentUserId).toSafeStateFlow(
         tag = "catatan absensi",
+        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.records },
         onSync = { snap, list -> snap.copy(records = list) }
     )
-    val materialsState = repository.observeLearningMaterials(currentUserId).toSafeStateFlow(
+    val materialsState = repository.observeLearningMaterials(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "bahan ajar",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.materials },
         onSync = { snap, list -> snap.copy(materials = list) }
     )
-    val quizQuestionsState = repository.observeQuizQuestions(currentUserId).toSafeStateFlow(
+    val quizQuestionsState = repository.observeQuizQuestions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "soal kuis",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.quizQuestions },
         onSync = { snap, list -> snap.copy(quizQuestions = list) }
     )
-    val quizAttemptsState = repository.observeQuizAttempts(currentUserId).toSafeStateFlow(
+    val quizAttemptsState = repository.observeQuizAttempts(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "riwayat kuis",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.quizAttempts },
         onSync = { snap, list -> snap.copy(quizAttempts = list) }
     )
-    val agendaState = repository.observeAgendaEvents(currentUserId).toSafeStateFlow(
+    val agendaState = repository.observeAgendaEvents(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "agenda",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.agendaEvents },
         onSync = { snap, list -> snap.copy(agendaEvents = list) }
     )
-    val assessmentsState = repository.observeAssessments(currentUserId).toSafeStateFlow(
+    val assessmentsState = repository.observeAssessments(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "penilaian",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.assessments },
         onSync = { snap, list -> snap.copy(assessments = list) }
     )
-    val achievementsState = repository.observeAchievements(currentUserId).toSafeStateFlow(
+    val achievementsState = repository.observeAchievements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "prestasi",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.achievements },
         onSync = { snap, list -> snap.copy(achievements = list) }
     )
     val inventoryState = repository.observeInventoryItems(currentUserId).toSafeStateFlow(
         tag = "inventaris",
+        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.inventoryItems },
         onSync = { snap, list -> snap.copy(inventoryItems = list) }
     )
     val transactionsState = repository.observeInventoryTransactions(currentUserId).toSafeStateFlow(
         tag = "transaksi inventaris",
+        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.inventoryTransactions },
         onSync = { snap, list -> snap.copy(inventoryTransactions = list) }
     )
-    val galleryState = repository.observeGalleryPhotos(currentUserId).toSafeStateFlow(
+    val galleryState = repository.observeGalleryPhotos(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "galeri",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.galleryPhotos },
         onSync = { snap, list -> snap.copy(galleryPhotos = list) }
     )
-    val announcementsState = repository.observeAnnouncements(currentUserId).toSafeStateFlow(
+    val announcementsState = repository.observeAnnouncements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "pengumuman",
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.announcements },
         onSync = { snap, list -> snap.copy(announcements = list) }
     )
 
     private val _appConfigLocal = MutableStateFlow(_cachedSnapshot.value.appConfig)
     val appConfigState: StateFlow<BaristamaAppConfig> = if (currentUserId.isNotBlank()) {
-        repository.observeAppConfig(currentUserId)
+        repository.observeAppConfig(currentUserId, allowStudentRead = isMemberPinSession)
             .map { list ->
                 val cfg = list.firstOrNull { it.id == "main" } ?: list.firstOrNull() ?: _appConfigLocal.value
                 _appConfigLocal.value = cfg
-                val updated = _cachedSnapshot.value.copy(appConfig = cfg)
-                _cachedSnapshot.value = updated
-                portalCache.save(updated)
+                updatePortalSnapshot { it.copy(appConfig = cfg) }
                 cfg
             }
             .catch { emit(_appConfigLocal.value) }
@@ -279,11 +316,28 @@ class BaristamaViewModel(
         }
     }
 
-    fun saveStaffAccount(account: StaffAccount) =
-        runMutation("Akun login berhasil disimpan") { repository.saveStaffAccount(account) }
+    fun saveStaffAccount(account: StaffAccount) {
+        updatePortalSnapshot { snap ->
+            val cleanAcc = account.copy(
+                id = account.id.ifBlank { "local_${System.currentTimeMillis()}" },
+                userId = currentUserId
+            )
+            val rest = snap.staffAccounts.filterNot {
+                it.id == cleanAcc.id || it.username.equals(cleanAcc.username, ignoreCase = true)
+            }
+            snap.copy(hostUserId = currentUserId, staffAccounts = rest + cleanAcc)
+        }
+        runMutation("Akun login berhasil disimpan & disinkronkan online") {
+            repository.saveStaffAccount(account)
+        }
+    }
 
-    fun deleteStaffAccount(id: String) =
+    fun deleteStaffAccount(id: String) {
+        updatePortalSnapshot { snap ->
+            snap.copy(staffAccounts = snap.staffAccounts.filterNot { it.id == id })
+        }
         runMutation("Akun login dihapus") { repository.deleteStaffAccount(id) }
+    }
 
     fun saveMember(member: ScoutMember) =
         runMutation("Data anggota disimpan") { repository.saveMember(member) }
@@ -342,13 +396,13 @@ class BaristamaViewModel(
         runMutation("Bahan ajar disimpan") { repository.saveLearningMaterial(material) }
 
     fun toggleMaterialCompleted(material: LearningMaterial) {
-        if (currentUserId.isBlank()) {
-            val updated = _cachedSnapshot.value.materials.map {
-                if (it.id == material.id) it.copy(completed = !it.completed) else it
+        if (isMemberPinSession || currentUserId.isBlank()) {
+            updatePortalSnapshot { snap ->
+                val updated = snap.materials.map {
+                    if (it.id == material.id) it.copy(completed = !it.completed) else it
+                }
+                snap.copy(materials = updated)
             }
-            val next = _cachedSnapshot.value.copy(materials = updated)
-            _cachedSnapshot.value = next
-            portalCache.save(next)
             _feedbackMessage.value = if (material.completed) "Materi dibuka kembali" else "Materi ditandai selesai!"
             return
         }
@@ -385,9 +439,7 @@ class BaristamaViewModel(
             tagline = config.tagline.trim().ifBlank { "Aktif, Kreatif, Berkarakter." }
         )
         _appConfigLocal.value = clean
-        val next = _cachedSnapshot.value.copy(appConfig = clean)
-        _cachedSnapshot.value = next
-        portalCache.save(next)
+        updatePortalSnapshot { it.copy(appConfig = clean) }
         if (currentUserId.isNotBlank()) {
             runMutation("Perubahan aplikasi disimpan & diterapkan!") {
                 repository.saveAppConfig(clean)
@@ -402,15 +454,23 @@ class BaristamaViewModel(
     fun saveQuizAttempt(attempt: QuizAttempt) {
         if (currentUserId.isBlank()) {
             val localAttempt = attempt.copy(id = "local_${System.currentTimeMillis()}")
-            val next = _cachedSnapshot.value.copy(
-                quizAttempts = _cachedSnapshot.value.quizAttempts + localAttempt
-            )
-            _cachedSnapshot.value = next
-            portalCache.save(next)
+            updatePortalSnapshot { it.copy(quizAttempts = it.quizAttempts + localAttempt) }
             _feedbackMessage.value = "Skor kuis tersimpan!"
             return
         }
-        runMutation("Skor kuis tersimpan ke papan peringkat!") { repository.saveQuizAttempt(attempt) }
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.saveQuizAttempt(attempt, hostUidOverride = currentUserId)
+                .onSuccess {
+                    _feedbackMessage.value = "Skor kuis tersimpan ke papan peringkat!"
+                }
+                .onFailure {
+                    val localAttempt = attempt.copy(id = "local_${System.currentTimeMillis()}")
+                    updatePortalSnapshot { it.copy(quizAttempts = it.quizAttempts + localAttempt) }
+                    _feedbackMessage.value = "Skor kuis tersimpan di perangkat."
+                }
+            _isBusy.value = false
+        }
     }
 
     fun saveAgendaEvent(event: AgendaEvent) =

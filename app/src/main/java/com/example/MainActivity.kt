@@ -20,11 +20,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.firebase.BaristamaRepository
+import com.example.data.firebase.OnlineMemberSession
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.signOut
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
-import com.example.data.model.StaffAccount
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.MainAppShell
 import com.example.ui.theme.BaristamaTheme
@@ -57,13 +57,22 @@ private fun AppContent() {
     // and tracks active Username+PIN Member sessions cleanly without requiring Google Sign-In.
     var lockedToAuthScreen by remember { mutableStateOf(false) }
     var openAdminPortal by remember { mutableStateOf(false) }
-    var activePinAccount by remember { mutableStateOf<StaffAccount?>(portalCache.restoreSavedPinAccount()) }
+    var activePinSession by remember {
+        mutableStateOf(
+            portalCache.restoreSavedPinSession()?.let { (acc, hostUid) ->
+                OnlineMemberSession(account = acc, hostUserId = hostUid)
+            }
+        )
+    }
     var authScreenConfig by remember { mutableStateOf(portalCache.load().appConfig) }
 
     when {
-        activePinAccount != null -> {
-            val pinAcc = activePinAccount!!
-            val hostUid = firebaseUser?.uid.orEmpty()
+        activePinSession != null -> {
+            val pinSession = activePinSession!!
+            val pinAcc = pinSession.account
+            val hostUid = pinSession.hostUserId.ifBlank {
+                pinAcc.userId.ifBlank { firebaseUser?.uid.orEmpty() }
+            }
             val sessionKey = "pin_${pinAcc.id}_${pinAcc.username}_${hostUid}"
             key(sessionKey) {
                 val viewModel: BaristamaViewModel = viewModel(
@@ -89,14 +98,14 @@ private fun AppContent() {
                         onSignOut = {
                             portalCache.setAutoRestoreSession(false)
                             authScreenConfig = portalCache.load().appConfig
-                            activePinAccount = null
+                            activePinSession = null
                             lockedToAuthScreen = true
                             openAdminPortal = false
                         },
                         onLockForMemberLogin = {
                             portalCache.setAutoRestoreSession(false)
                             authScreenConfig = portalCache.load().appConfig
-                            activePinAccount = null
+                            activePinSession = null
                             lockedToAuthScreen = true
                             openAdminPortal = false
                         }
@@ -130,14 +139,14 @@ private fun AppContent() {
                         viewModel = viewModel,
                         onSignOut = {
                             authScreenConfig = portalCache.load().appConfig
-                            activePinAccount = null
+                            activePinSession = null
                             lockedToAuthScreen = true
                             openAdminPortal = false
                             signOut(credentialManager, scope)
                         },
                         onLockForMemberLogin = {
                             authScreenConfig = portalCache.load().appConfig
-                            activePinAccount = null
+                            activePinSession = null
                             lockedToAuthScreen = true
                             openAdminPortal = false
                         }
@@ -155,12 +164,12 @@ private fun AppContent() {
                         authScreenConfig = imported
                     },
                     onAdminGoogleSuccess = {
-                        activePinAccount = null
+                        activePinSession = null
                         lockedToAuthScreen = false
                         openAdminPortal = false
                     },
-                    onMemberPinSuccess = { staffAcc ->
-                        activePinAccount = staffAcc
+                    onMemberPinSuccess = { memberSession ->
+                        activePinSession = memberSession
                         lockedToAuthScreen = false
                         openAdminPortal = false
                     }

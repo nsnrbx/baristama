@@ -80,11 +80,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.firebase.BaristamaRepository
+import com.example.data.firebase.OnlineMemberSession
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.onGoogleSignInClicked
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
-import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaEmblem
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGold
@@ -95,6 +96,7 @@ import com.example.ui.theme.StatusHadirContainer
 import com.example.util.ExportUtils
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
@@ -102,12 +104,13 @@ fun AuthScreen(
     allowAutoGoogleSignIn: Boolean = true,
     onConfigImported: (BaristamaAppConfig) -> Unit = {},
     onAdminGoogleSuccess: () -> Unit,
-    onMemberPinSuccess: (StaffAccount) -> Unit
+    onMemberPinSuccess: (OnlineMemberSession) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val portalCache = remember(context) { LocalPortalCache(context) }
+    val repository = remember(context) { BaristamaRepository(context) }
     val appConfig = LocalBaristamaConfig.current
     val primaryColor = MaterialTheme.colorScheme.primary
 
@@ -384,11 +387,7 @@ fun AuthScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = if (cachedAccountCount > 0) {
-                                                "Gunakan Username & PIN dari Admin ($cachedAccountCount akun siap)"
-                                            } else {
-                                                "Masukkan Username dan PIN yang diberikan oleh Admin"
-                                            },
+                                            text = "Masuk dengan Username & PIN yang diberikan oleh Admin",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -476,24 +475,47 @@ fun AuthScreen(
                                 Button(
                                     onClick = {
                                         errorMessage = null
-                                        val matched = portalCache.authenticateMember(username, pinCode)
-                                        if (matched != null) {
-                                            portalCache.saveMemberLogin(
-                                                username = username,
-                                                pin = pinCode,
-                                                remember = rememberLogin,
-                                                autoRestore = rememberLogin
-                                            )
-                                            onMemberPinSuccess(matched)
-                                        } else {
-                                            errorMessage = if (cachedAccountCount == 0) {
-                                                "Belum ada akun anggota di perangkat ini. Minta Admin membuat akun atau muat berkas akun (.json)."
+                                        infoMessage = null
+                                        isLoading = true
+                                        scope.launch {
+                                            val onlineRes = repository.authenticateMemberOnline(username, pinCode)
+                                            val onlineSession = onlineRes.getOrNull()
+                                            if (onlineSession != null) {
+                                                portalCache.cacheAuthenticatedMember(onlineSession.account, onlineSession.hostUserId)
+                                                portalCache.saveMemberLogin(
+                                                    username = username,
+                                                    pin = pinCode,
+                                                    hostUserId = onlineSession.hostUserId,
+                                                    remember = rememberLogin,
+                                                    autoRestore = rememberLogin
+                                                )
+                                                isLoading = false
+                                                onMemberPinSuccess(onlineSession)
                                             } else {
-                                                "Username atau PIN tidak cocok, atau akun sedang nonaktif."
+                                                val localMatched = portalCache.authenticateMember(username, pinCode)
+                                                if (localMatched != null) {
+                                                    val fallbackHostUid = localMatched.userId.ifBlank { portalCache.load().hostUserId }
+                                                    portalCache.saveMemberLogin(
+                                                        username = username,
+                                                        pin = pinCode,
+                                                        hostUserId = fallbackHostUid,
+                                                        remember = rememberLogin,
+                                                        autoRestore = rememberLogin
+                                                    )
+                                                    isLoading = false
+                                                    onMemberPinSuccess(OnlineMemberSession(localMatched, fallbackHostUid))
+                                                } else {
+                                                    isLoading = false
+                                                    errorMessage = if (onlineRes.isFailure) {
+                                                        "Gagal terhubung ke server online. Periksa koneksi internet Anda atau coba beberapa saat lagi."
+                                                    } else {
+                                                        "Username atau PIN tidak ditemukan, atau akun sedang nonaktif. Pastikan Admin sudah membuat akun Anda."
+                                                    }
+                                                }
                                             }
                                         }
                                     },
-                                    enabled = username.trim().length >= 2 && pinCode.trim().length >= 4,
+                                    enabled = !isLoading && username.trim().length >= 2 && pinCode.trim().length >= 4,
                                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
@@ -501,24 +523,21 @@ fun AuthScreen(
                                         .height(52.dp)
                                         .testTag("member_pin_login_button")
                                 ) {
-                                    Icon(Icons.Rounded.Login, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "Masuk dengan Username & PIN",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                TextButton(
-                                    onClick = { importAccountsLauncher.launch(arrayOf("application/json", "text/*")) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Muat Berkas Akun dari Admin (.json)")
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Login, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Masuk dengan Username & PIN",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -684,6 +703,18 @@ fun AuthScreen(
                                             )
                                         }
                                     }
+                                }
+
+                                TextButton(
+                                    onClick = { importAccountsLauncher.launch(arrayOf("application/json", "text/*")) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_import_accounts_json_button")
+                                ) {
+                                    Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Muat Berkas Akun / Cadangan (.json)")
                                 }
                             }
                         }

@@ -45,6 +45,7 @@ data class SavedLoginPrefs(
     val rememberLogin: Boolean = true,
     val savedUsername: String = "",
     val savedPinCode: String = "",
+    val savedHostUserId: String = "",
     val autoRestorePinSession: Boolean = false
 )
 
@@ -334,6 +335,19 @@ class LocalPortalCache(context: Context) {
 
     fun exportPortalShareJson(): String = if (cacheFile.exists()) cacheFile.readText() else "{}"
 
+    fun cacheAuthenticatedMember(account: StaffAccount, hostUserId: String) {
+        val current = load()
+        val updatedAccounts = (current.staffAccounts.filterNot {
+            it.id == account.id || it.username.equals(account.username, ignoreCase = true)
+        } + account)
+        save(
+            current.copy(
+                hostUserId = hostUserId.ifBlank { current.hostUserId },
+                staffAccounts = updatedAccounts
+            )
+        )
+    }
+
     fun loadSavedLogin(): SavedLoginPrefs {
         if (!savedLoginFile.exists()) return SavedLoginPrefs()
         return runCatching {
@@ -342,6 +356,7 @@ class LocalPortalCache(context: Context) {
                 rememberLogin = o.optBoolean("rememberLogin", true),
                 savedUsername = o.optString("savedUsername", ""),
                 savedPinCode = o.optString("savedPinCode", ""),
+                savedHostUserId = o.optString("savedHostUserId", ""),
                 autoRestorePinSession = o.optBoolean("autoRestorePinSession", false)
             )
         }.getOrElse { SavedLoginPrefs() }
@@ -353,6 +368,7 @@ class LocalPortalCache(context: Context) {
                 put("rememberLogin", prefs.rememberLogin)
                 put("savedUsername", prefs.savedUsername)
                 put("savedPinCode", prefs.savedPinCode)
+                put("savedHostUserId", prefs.savedHostUserId)
                 put("autoRestorePinSession", prefs.autoRestorePinSession)
             }
             savedLoginFile.writeText(o.toString())
@@ -362,6 +378,7 @@ class LocalPortalCache(context: Context) {
     fun saveMemberLogin(
         username: String,
         pin: String,
+        hostUserId: String = "",
         remember: Boolean,
         autoRestore: Boolean
     ) {
@@ -371,6 +388,7 @@ class LocalPortalCache(context: Context) {
                     rememberLogin = true,
                     savedUsername = username.trim(),
                     savedPinCode = pin.trim(),
+                    savedHostUserId = hostUserId.trim(),
                     autoRestorePinSession = autoRestore
                 )
             )
@@ -380,6 +398,7 @@ class LocalPortalCache(context: Context) {
                     rememberLogin = false,
                     savedUsername = "",
                     savedPinCode = "",
+                    savedHostUserId = "",
                     autoRestorePinSession = false
                 )
             )
@@ -397,10 +416,12 @@ class LocalPortalCache(context: Context) {
         writeSavedLogin(SavedLoginPrefs(rememberLogin = false))
     }
 
-    fun restoreSavedPinAccount(): StaffAccount? {
+    fun restoreSavedPinSession(): Pair<StaffAccount, String>? {
         val prefs = loadSavedLogin()
         if (!prefs.rememberLogin || !prefs.autoRestorePinSession) return null
-        return authenticateMember(prefs.savedUsername, prefs.savedPinCode)
+        val acc = authenticateMember(prefs.savedUsername, prefs.savedPinCode) ?: return null
+        val hostUid = prefs.savedHostUserId.ifBlank { acc.userId.ifBlank { load().hostUserId } }
+        return acc to hostUid
     }
 }
 
