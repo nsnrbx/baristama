@@ -167,7 +167,7 @@ fun AuthScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -182,7 +182,7 @@ fun AuthScreen(
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // Compact Admin / Student Switch Tab in Top-Right Corner
+        // Dedicated Top-Right Bar (never overlapped by scrollable content)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -192,27 +192,26 @@ fun AuthScreen(
         ) {
             if (!isAdminPortal) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.24f),
+                    onClick = {
+                        isAdminPortal = true
+                        errorMessage = null
+                        infoMessage = null
+                    },
+                    color = Color.Black.copy(alpha = 0.28f),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, ScoutGold.copy(alpha = 0.72f)),
+                    border = BorderStroke(1.dp, ScoutGold.copy(alpha = 0.78f)),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            isAdminPortal = true
-                            errorMessage = null
-                            infoMessage = null
-                        }
                         .testTag("auth_tab_admin")
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(ScoutGoldContainer),
                             contentAlignment = Alignment.Center
@@ -221,12 +220,12 @@ fun AuthScreen(
                                 imageVector = Icons.Rounded.AdminPanelSettings,
                                 contentDescription = "Logo Khusus Admin",
                                 tint = ScoutOnGoldContainer,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Text(
                             text = "Admin",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
@@ -234,21 +233,20 @@ fun AuthScreen(
                 }
             } else {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.24f),
+                    onClick = {
+                        isAdminPortal = false
+                        errorMessage = null
+                        infoMessage = null
+                    },
+                    color = Color.Black.copy(alpha = 0.28f),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            isAdminPortal = false
-                            errorMessage = null
-                            infoMessage = null
-                        }
                         .testTag("auth_tab_member")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -256,11 +254,11 @@ fun AuthScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Kembali ke Login Siswa",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Login Siswa",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
@@ -269,18 +267,23 @@ fun AuthScreen(
             }
         }
 
-        // Main Centered Content
-        Column(
+        // Scrollable Centered Login Area
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 66.dp, bottom = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            BaristamaEmblem(size = 86.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                BaristamaEmblem(size = 86.dp)
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -687,6 +690,7 @@ fun AuthScreen(
                     }
                 }
             }
+        }
         }
     }
 }
