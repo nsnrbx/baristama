@@ -34,6 +34,7 @@ enum class NavMenu(val route: String, val title: String, val shortLabel: String)
     DASHBOARD("dashboard", "Dashboard", "Beranda"),
     MEMBERS("members", "Data Anggota", "Anggota"),
     ATTENDANCE("attendance", "Absensi", "Absensi"),
+    SCAN_ATTENDANCE("scan_attendance", "Scan Presensi", "Scan"),
     ANALYTICS("analytics", "Analitik Kehadiran", "Analitik"),
     LEARNING("learning", "Pusat Belajar", "Belajar"),
     QUIZ("quiz", "Kuis dan Evaluasi", "Kuis"),
@@ -43,6 +44,7 @@ enum class NavMenu(val route: String, val title: String, val shortLabel: String)
     ADMINISTRATION("administration", "Administrasi", "Admin"),
     INVENTORY("inventory", "Inventaris", "Inventaris"),
     GALLERY("gallery", "Galeri", "Galeri"),
+    PROFILE("profile", "Profil Saya", "Profil"),
     SETTINGS("settings", "Pengaturan", "Pengaturan")
 }
 
@@ -120,6 +122,9 @@ data class ScoutMember(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val isAlumni: Boolean
+        get() = status.equals("Alumni", ignoreCase = true) || className.equals("Alumni", ignoreCase = true)
+
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
         put("nia", nia.trim())
@@ -135,7 +140,7 @@ data class ScoutMember(
         put("parentPhone", parentPhone.trim())
         put("joinDate", joinDate.trim())
         put("status", if (status in listOf("Aktif", "Tidak Aktif", "Alumni")) status else "Aktif")
-        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("photoUri", photoUri.trim())
         put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:${nia.trim()}" })
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
@@ -155,10 +160,20 @@ data class ScoutMember(
         put("parentPhone", parentPhone.trim())
         put("joinDate", joinDate.trim())
         put("status", if (status in listOf("Aktif", "Tidak Aktif", "Alumni")) status else "Aktif")
-        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("photoUri", photoUri.trim())
         put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:${nia.trim()}" })
         put("updatedAt", FieldValue.serverTimestamp())
     }
+
+    fun toStudentBiodataUpdateMap(): Map<String, Any> = mapOf(
+        "birthPlace" to birthPlace.trim(),
+        "birthDate" to birthDate.trim(),
+        "parentName" to parentName.trim(),
+        "parentPhone" to parentPhone.trim(),
+        "address" to address.trim(),
+        "photoUri" to photoUri.trim(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
 }
 
 @Keep
@@ -245,11 +260,18 @@ data class LearningMaterial(
     val objectives: String = "",
     val content: String = "",
     val videoUrl: String = "",
+    val pdfFileName: String = "",
+    val pdfPageCount: Long = 0L,
+    val pdfData: String = "",
+    val pdfChunkCount: Long = 0L,
     val completed: Boolean = false,
     val createdBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val hasPdf: Boolean
+        get() = pdfFileName.isNotBlank() && (pdfData.isNotBlank() || pdfChunkCount > 0L)
+
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
         put("title", title.trim())
@@ -258,6 +280,10 @@ data class LearningMaterial(
         put("objectives", objectives.trim())
         put("content", content.trim())
         if (videoUrl.isNotBlank()) put("videoUrl", videoUrl.trim())
+        put("pdfFileName", pdfFileName.trim())
+        put("pdfPageCount", pdfPageCount.coerceAtLeast(0L))
+        put("pdfData", pdfData)
+        put("pdfChunkCount", pdfChunkCount.coerceAtLeast(0L))
         put("completed", completed)
         put("createdBy", createdBy.trim().ifBlank { "Pembina" })
         put("createdAt", FieldValue.serverTimestamp())
@@ -270,7 +296,11 @@ data class LearningMaterial(
         put("description", description.trim())
         put("objectives", objectives.trim())
         put("content", content.trim())
-        if (videoUrl.isNotBlank()) put("videoUrl", videoUrl.trim())
+        put("videoUrl", videoUrl.trim())
+        put("pdfFileName", pdfFileName.trim())
+        put("pdfPageCount", pdfPageCount.coerceAtLeast(0L))
+        put("pdfData", pdfData)
+        put("pdfChunkCount", pdfChunkCount.coerceAtLeast(0L))
         put("completed", completed)
         put("createdBy", createdBy.trim().ifBlank { "Pembina" })
         put("updatedAt", FieldValue.serverTimestamp())
@@ -439,6 +469,7 @@ data class Achievement(
     val participantOrRegu: String = "",
     val competitionCategory: String = "",
     val rank: String = "",
+    val trophyCount: Long = 1L,
     val description: String = "",
     val photoUri: String = "",
     val certificateNote: String = "",
@@ -453,8 +484,9 @@ data class Achievement(
         put("participantOrRegu", participantOrRegu.trim())
         put("competitionCategory", competitionCategory.trim())
         put("rank", rank.trim())
+        put("trophyCount", trophyCount.coerceIn(1L, 50L))
         put("description", description.trim())
-        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("photoUri", photoUri.trim())
         put("certificateNote", certificateNote.trim())
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
@@ -467,8 +499,9 @@ data class Achievement(
         put("participantOrRegu", participantOrRegu.trim())
         put("competitionCategory", competitionCategory.trim())
         put("rank", rank.trim())
+        put("trophyCount", trophyCount.coerceIn(1L, 50L))
         put("description", description.trim())
-        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
+        put("photoUri", photoUri.trim())
         put("certificateNote", certificateNote.trim())
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -653,6 +686,11 @@ data class BaristamaAppConfig(
     val heroBannerNote: String = "",
     val customLogoUri: String = "",
     val customHeroBannerUri: String = "",
+    val customLearningImageUri: String = "",
+    val customQuizImageUri: String = "",
+    val customAgendaImageUri: String = "",
+    val customAchievementsImageUri: String = "",
+    val customGalleryFallbackUri: String = "",
     val themeColorKey: String = AppThemePalette.MERAH.key,
     val themeMode: String = AppThemeMode.SYSTEM.key,
     val studentAllowLearning: Boolean = true,
@@ -678,6 +716,11 @@ data class BaristamaAppConfig(
         put("heroBannerNote", heroBannerNote.trim())
         put("customLogoUri", customLogoUri.trim())
         put("customHeroBannerUri", customHeroBannerUri.trim())
+        put("customLearningImageUri", customLearningImageUri.trim())
+        put("customQuizImageUri", customQuizImageUri.trim())
+        put("customAgendaImageUri", customAgendaImageUri.trim())
+        put("customAchievementsImageUri", customAchievementsImageUri.trim())
+        put("customGalleryFallbackUri", customGalleryFallbackUri.trim())
         put("themeColorKey", AppThemePalette.fromKey(themeColorKey).key)
         put("themeMode", AppThemeMode.fromKey(themeMode).key)
         put("studentAllowLearning", studentAllowLearning)
@@ -703,6 +746,11 @@ data class BaristamaAppConfig(
         put("heroBannerNote", heroBannerNote.trim())
         put("customLogoUri", customLogoUri.trim())
         put("customHeroBannerUri", customHeroBannerUri.trim())
+        put("customLearningImageUri", customLearningImageUri.trim())
+        put("customQuizImageUri", customQuizImageUri.trim())
+        put("customAgendaImageUri", customAgendaImageUri.trim())
+        put("customAchievementsImageUri", customAchievementsImageUri.trim())
+        put("customGalleryFallbackUri", customGalleryFallbackUri.trim())
         put("themeColorKey", AppThemePalette.fromKey(themeColorKey).key)
         put("themeMode", AppThemeMode.fromKey(themeMode).key)
         put("studentAllowLearning", studentAllowLearning)

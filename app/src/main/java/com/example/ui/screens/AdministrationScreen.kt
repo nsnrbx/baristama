@@ -49,6 +49,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 import com.example.util.ExportUtils
 
 @Composable
@@ -113,10 +114,12 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
         }
 
         item {
+            val activeMembers = members.filter { !it.isAlumni }
+            val alumniCount = members.count { it.isAlumni }
             AdminBookCard(
                 icon = Icons.Rounded.Book,
                 title = "Buku Induk Anggota",
-                summary = "${members.size} anggota terdaftar (Putra: ${members.count { it.gender == "Putra" }}, Putri: ${members.count { it.gender == "Putri" }})",
+                summary = "${activeMembers.size} aktif (Putra: ${activeMembers.count { it.gender == "Putra" }}, Putri: ${activeMembers.count { it.gender == "Putri" }})${if (alumniCount > 0) " • $alumniCount alumni" else ""}",
                 onExportPdf = {
                     pendingReportType = "INDUK"
                     pdfLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.pdf")
@@ -178,17 +181,19 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
         }
 
         item {
+            val totalTrophies = achievements.sumOf { it.trophyCount.coerceAtLeast(1L) }
+            val currentYear = DateUtils.currentMonthYearPairs().first
             AdminBookCard(
                 icon = Icons.Rounded.Groups,
                 title = "Laporan Bulanan, Semester & Tahunan",
-                summary = "Ringkasan terpadu keanggotaan, kehadiran, latihan, dan prestasi (${achievements.size} piala)",
+                summary = "Ringkasan terpadu keanggotaan, kehadiran, latihan, dan prestasi ($totalTrophies piala dari ${achievements.size} lomba)",
                 onExportPdf = {
                     pendingReportType = "TAHUNAN"
-                    pdfLauncher.launch("Laporan_Terpadu_${appConfig.appName}_2026.pdf")
+                    pdfLauncher.launch("Laporan_Terpadu_${appConfig.appName}_$currentYear.pdf")
                 },
                 onExportCsv = {
                     pendingReportType = "TAHUNAN"
-                    csvLauncher.launch("Laporan_Terpadu_${appConfig.appName}_2026.csv")
+                    csvLauncher.launch("Laporan_Terpadu_${appConfig.appName}_$currentYear.csv")
                 }
             )
         }
@@ -250,9 +255,9 @@ private fun buildAdminReportData(
     "HADIR" -> Triple(
         "Buku Daftar Hadir & Kegiatan Latihan",
         listOf("Tanggal", "Materi Latihan", "Pembina", "Total Hadir"),
-        sessions.map { ses ->
+        sessions.sortedByDescending { DateUtils.toSortableKey(it.date) }.map { ses ->
             val hadir = records.count { it.sessionId == ses.id && it.status == "HADIR" }
-            listOf(ses.date, ses.topic, ses.createdBy, "$hadir anggota")
+            listOf(DateUtils.formatDdMmYyyy(ses.date), ses.topic, ses.createdBy, "$hadir anggota")
         }
     )
     "INVENTARIS" -> Triple(
@@ -265,14 +270,19 @@ private fun buildAdminReportData(
         listOf("Nama", "Username", "Peran", "Status"),
         staff.map { listOf(it.fullName, it.username, it.role, if (it.active) "Aktif" else "Nonaktif") }
     )
-    else -> Triple(
-        "Laporan Terpadu ${appConfig.appName} ${appConfig.schoolName}",
-        listOf("Aspek", "Ringkasan", "Keterangan"),
-        listOf(
-            listOf("Keanggotaan", "${members.size} Anggota", "${appConfig.reguPutraName} & ${appConfig.reguPutriName}"),
-            listOf("Latihan", "${sessions.size} Pertemuan", "${records.size} Catatan Absensi"),
-            listOf("Prestasi", "${achievements.size} Kejuaraan", "Kwarran ${appConfig.kwarranName} & Kwarcab"),
-            listOf("Inventaris", "${inventory.size} Jenis Barang", "${inventory.sumOf { it.quantity }} Unit")
+    else -> {
+        val activeCount = members.count { !it.isAlumni }
+        val alumniCount = members.count { it.isAlumni }
+        val totalTrophies = achievements.sumOf { it.trophyCount.coerceAtLeast(1L) }
+        Triple(
+            "Laporan Terpadu ${appConfig.appName} ${appConfig.schoolName}",
+            listOf("Aspek", "Ringkasan", "Keterangan"),
+            listOf(
+                listOf("Keanggotaan", "$activeCount Aktif • $alumniCount Alumni", "${appConfig.reguPutraName} & ${appConfig.reguPutriName}"),
+                listOf("Latihan", "${sessions.size} Pertemuan", "${records.size} Catatan Absensi"),
+                listOf("Prestasi", "$totalTrophies Piala (${achievements.size} Lomba)", "Kwarran ${appConfig.kwarranName} & Kwarcab"),
+                listOf("Inventaris", "${inventory.size} Jenis Barang", "${inventory.sumOf { it.quantity }} Unit")
+            )
         )
-    )
+    }
 }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,10 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.model.AgendaEvent
 import com.example.data.model.AppRole
 import com.example.ui.components.BaristamaScrollableTabs
@@ -67,6 +72,7 @@ import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
@@ -75,6 +81,8 @@ import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
+import java.util.Calendar
 
 private val agendaCategories = listOf(
     "Semua",
@@ -89,13 +97,19 @@ private val agendaCategories = listOf(
     "Kegiatan basis"
 )
 
+private val MONTH_NAMES_ID = listOf(
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+)
+
 @Composable
 fun AgendaScreen(viewModel: BaristamaViewModel) {
     val appConfig = LocalBaristamaConfig.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val agendaState by viewModel.agendaState.collectAsStateWithLifecycle()
-    val events = (agendaState as? UiState.Success)?.data.orEmpty().sortedBy { it.date }
+    val events = (agendaState as? UiState.Success)?.data.orEmpty()
+        .sortedBy { DateUtils.toSortableKey(it.date) }
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Daftar Agenda, 1 = Kalender
     var categoryFilter by remember { mutableStateOf("Semua") }
@@ -105,16 +119,36 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
 
-    val decemberDaysWithEvents = remember(events) {
-        events.filter { it.date.startsWith("2026-12-") }
-            .mapNotNull { it.date.takeLast(2).toIntOrNull() }
-            .toSet()
+    val (calYear, calMonth, calMonthLabel, calDaysInMonth, calLeadingBlanks) = remember {
+        val cal = Calendar.getInstance()
+        val y = cal.get(Calendar.YEAR)
+        val mZero = cal.get(Calendar.MONTH)
+        val m = mZero + 1
+        cal.set(Calendar.DAY_OF_MONTH, 1)
+        val blanks = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY).coerceAtLeast(0)
+        val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val mName = MONTH_NAMES_ID.getOrElse(mZero) { "Bln" }
+        listOf(y, m, "$mName $y", maxDay, blanks)
+    }
+    val currentYearInt = calYear as Int
+    val currentMonthInt = calMonth as Int
+    val monthYearLabel = calMonthLabel as String
+    val daysInMonthInt = calDaysInMonth as Int
+    val leadingBlanksInt = calLeadingBlanks as Int
+
+    val currentMonthDaysWithEvents = remember(events, currentYearInt, currentMonthInt) {
+        events.mapNotNull { ev ->
+            val p = DateUtils.parseParts(ev.date)
+            if (p != null && p.first == currentYearInt && p.second == currentMonthInt) p.third else null
+        }.toSet()
     }
 
-    val filtered = remember(events, categoryFilter, selectedDay, selectedTab) {
+    val filtered = remember(events, categoryFilter, selectedDay, selectedTab, currentYearInt, currentMonthInt) {
         events.filter { ev ->
             val matchCat = selectedTab == 1 || categoryFilter == "Semua" || ev.category.equals(categoryFilter, ignoreCase = true)
-            val matchDay = selectedDay == null || ev.date == "2026-12-%02d".format(selectedDay)
+            val matchDay = selectedDay == null || DateUtils.parseParts(ev.date)?.let {
+                it.first == currentYearInt && it.second == currentMonthInt && it.third == selectedDay
+            } == true
             matchCat && matchDay
         }
     }
@@ -144,7 +178,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
             BaristamaSegmentedTabs(
                 tabs = listOf(
                     PillTabItem("Daftar (${events.size})", Icons.Rounded.EventNote, "agenda_list_tab"),
-                    PillTabItem("Kalender Des 2026", Icons.Rounded.CalendarMonth, "agenda_calendar_tab")
+                    PillTabItem("Kalender $monthYearLabel", Icons.Rounded.CalendarMonth, "agenda_calendar_tab")
                 ),
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it },
@@ -156,6 +190,38 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item {
+                    val agendaBannerModel = remember(appConfig.customAgendaImageUri) {
+                        decodePhotoModel(appConfig.customAgendaImageUri)
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        if (agendaBannerModel != null) {
+                            AsyncImage(
+                                model = agendaBannerModel,
+                                contentDescription = "Agenda Kegiatan ${appConfig.appName}",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_scout_activity),
+                                contentDescription = "Agenda Kegiatan ${appConfig.appName}",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                }
+
                 if (selectedTab == 1) {
                     item {
                         Card(
@@ -164,8 +230,8 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 SectionHeader(
-                                    title = "Kalender Kegiatan • Des 2026",
-                                    subtitle = if (selectedDay == null) "Ketuk tanggal bertanda titik untuk menyaring" else "Menampilkan tanggal $selectedDay Des 2026",
+                                    title = "Kalender Kegiatan • $monthYearLabel",
+                                    subtitle = if (selectedDay == null) "Ketuk tanggal bertanda titik untuk menyaring" else "Menampilkan tanggal $selectedDay $monthYearLabel",
                                     trailing = {
                                         if (selectedDay != null) {
                                             TextButton(onClick = { selectedDay = null }) { Text("Semua") }
@@ -177,12 +243,12 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                                         Text(d, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp), textAlign = TextAlign.Center)
                                     }
                                 }
-                                val cells = listOf<Int?>(null, null) + (1..31).toList()
+                                val cells = List<Int?>(leadingBlanksInt) { null } + (1..daysInMonthInt).toList()
                                 cells.chunked(7).forEach { week ->
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                                         for (i in 0 until 7) {
                                             val day = week.getOrNull(i)
-                                            val hasEvent = day != null && day in decemberDaysWithEvents
+                                            val hasEvent = day != null && day in currentMonthDaysWithEvents
                                             val isSel = day != null && day == selectedDay
                                             Box(
                                                 modifier = Modifier
@@ -235,7 +301,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                     if (selectedDay != null) {
                         item {
                             SectionHeader(
-                                title = "Agenda Tanggal $selectedDay Des 2026",
+                                title = "Agenda Tanggal $selectedDay $monthYearLabel",
                                 trailing = { TextButton(onClick = { selectedDay = null }) { Text("Tampilkan Semua") } }
                             )
                         }
@@ -292,7 +358,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(Modifier.width(4.dp))
-                                    Text("${ev.date} • ${ev.time}", style = MaterialTheme.typography.bodySmall)
+                                    Text("${DateUtils.formatDdMmYyyy(ev.date)} • ${ev.time}", style = MaterialTheme.typography.bodySmall)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -330,7 +396,11 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
     if (showFormDialog) {
         var title by remember { mutableStateOf(editingEvent?.title ?: "") }
         var category by remember { mutableStateOf(editingEvent?.category ?: agendaCategories[1]) }
-        var date by remember { mutableStateOf(editingEvent?.date ?: "2026-12-12") }
+        var date by remember {
+            mutableStateOf(
+                editingEvent?.date?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: DateUtils.todayDdMmYyyy()
+            )
+        }
         var time by remember { mutableStateOf(editingEvent?.time ?: "14:00 - 16:00") }
         var location by remember { mutableStateOf(editingEvent?.location ?: appConfig.schoolName) }
         var picName by remember { mutableStateOf(editingEvent?.picName ?: viewModel.activePortalName.value) }
@@ -350,7 +420,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                 ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Nama Kegiatan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     SimpleDropdownField("Kategori", category, agendaCategories.drop(1)) { category = it }
-                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Tanggal (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Tanggal (DD-MM-YYYY)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = time, onValueChange = { time = it }, label = { Text("Waktu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Lokasi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = picName, onValueChange = { picName = it }, label = { Text("Penanggung Jawab") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -371,7 +441,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                             (editingEvent ?: AgendaEvent()).copy(
                                 title = title,
                                 category = category,
-                                date = date,
+                                date = DateUtils.formatDdMmYyyy(date),
                                 time = time,
                                 location = location,
                                 picName = picName,
@@ -395,3 +465,4 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
         )
     }
 }
+

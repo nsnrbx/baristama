@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -37,6 +39,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -64,13 +67,16 @@ import com.example.data.model.AppRole
 import com.example.data.model.GalleryPhoto
 import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 
 private val GALLERY_CATEGORIES = listOf(
     "Semua",
@@ -96,7 +102,8 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val galleryState by viewModel.galleryState.collectAsStateWithLifecycle()
-    val photos = (galleryState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
+    val photos = (galleryState as? UiState.Success)?.data.orEmpty()
+        .sortedByDescending { DateUtils.toSortableKey(it.date) }
 
     var selectedCategory by remember { mutableStateOf("Semua") }
     var selectedPhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
@@ -220,7 +227,7 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
                             )
                         }
                         Text(
-                            text = photo.date,
+                            text = DateUtils.formatDdMmYyyy(photo.date),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -290,7 +297,7 @@ private fun GalleryPhotoCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = photo.date,
+                text = DateUtils.formatDdMmYyyy(photo.date),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -313,26 +320,42 @@ private fun GalleryPhotoCard(
 
 @Composable
 private fun GalleryPhotoImage(photo: GalleryPhoto, modifier: Modifier = Modifier) {
-    if (photo.photoUri.isNotBlank()) {
-        AsyncImage(
-            model = photo.photoUri,
-            contentDescription = photo.title,
-            modifier = modifier,
-            contentScale = ContentScale.Crop
-        )
-    } else {
-        val drawableRes = when (photo.presetKey) {
-            "hero" -> R.drawable.img_scout_hero
-            "trophy" -> R.drawable.img_scout_trophy
-            "learning" -> R.drawable.img_scout_learning
-            else -> R.drawable.img_scout_activity
+    val appConfig = LocalBaristamaConfig.current
+    val customFallbackModel = remember(appConfig.customGalleryFallbackUri) {
+        decodePhotoModel(appConfig.customGalleryFallbackUri)
+    }
+    val itemModel = remember(photo.photoUri) { decodePhotoModel(photo.photoUri) }
+    when {
+        itemModel != null -> {
+            AsyncImage(
+                model = itemModel,
+                contentDescription = photo.title,
+                modifier = modifier,
+                contentScale = ContentScale.Crop
+            )
         }
-        Image(
-            painter = painterResource(id = drawableRes),
-            contentDescription = photo.title,
-            modifier = modifier,
-            contentScale = ContentScale.Crop
-        )
+        customFallbackModel != null -> {
+            AsyncImage(
+                model = customFallbackModel,
+                contentDescription = photo.title,
+                modifier = modifier,
+                contentScale = ContentScale.Crop
+            )
+        }
+        else -> {
+            val drawableRes = when (photo.presetKey) {
+                "hero" -> R.drawable.img_scout_hero
+                "trophy" -> R.drawable.img_scout_trophy
+                "learning" -> R.drawable.img_scout_learning
+                else -> R.drawable.img_scout_activity
+            }
+            Image(
+                painter = painterResource(id = drawableRes),
+                contentDescription = photo.title,
+                modifier = modifier,
+                contentScale = ContentScale.Crop
+            )
+        }
     }
 }
 
@@ -343,14 +366,19 @@ private fun GalleryFormDialog(
     onSave: (GalleryPhoto) -> Unit
 ) {
     var title by remember { mutableStateOf(initial?.title ?: "") }
-    var date by remember { mutableStateOf(initial?.date ?: "2026-12-02") }
+    var date by remember {
+        mutableStateOf(
+            initial?.date?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: DateUtils.todayDdMmYyyy()
+        )
+    }
     var category by remember { mutableStateOf(initial?.category ?: "Latihan rutin") }
     var description by remember { mutableStateOf(initial?.description ?: "") }
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
     var presetKey by remember { mutableStateOf(initial?.presetKey ?: "activity") }
+    var pendingCropModel by remember { mutableStateOf<Any?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { photoUri = it.toString() }
+        uri?.let { pendingCropModel = it }
     }
 
     AlertDialog(
@@ -363,13 +391,34 @@ private fun GalleryFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (photoUri.isBlank()) "Pilih Foto dari Perangkat" else "Foto Dipilih (Ganti)")
+                val previewModel = remember(photoUri) { decodePhotoModel(photoUri) }
+                if (previewModel != null) {
+                    AsyncImage(
+                        model = previewModel,
+                        contentDescription = "Pratinjau foto galeri",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (photoUri.isBlank()) "Pilih Foto" else "Ganti Foto")
+                    }
+                    if (photoUri.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { pendingCropModel = decodePhotoModel(photoUri) ?: photoUri }
+                        ) {
+                            Icon(Icons.Rounded.Crop, contentDescription = "Resize Foto", modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = title,
@@ -387,7 +436,7 @@ private fun GalleryFormDialog(
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },
-                    label = { Text("Tanggal (YYYY-MM-DD)") },
+                    label = { Text("Tanggal (DD-MM-YYYY)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -413,7 +462,7 @@ private fun GalleryFormDialog(
                     onSave(
                         (initial ?: GalleryPhoto()).copy(
                             title = title.trim(),
-                            date = date.trim(),
+                            date = DateUtils.formatDdMmYyyy(date),
                             category = category,
                             description = description.trim(),
                             photoUri = photoUri,
@@ -430,4 +479,18 @@ private fun GalleryFormDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    pendingCropModel?.let { srcModel ->
+        PhotoCropResizeDialog(
+            sourceModel = srcModel,
+            title = "Edit Foto Dokumentasi Galeri",
+            maxBase64Chars = 150_000,
+            onDismiss = { pendingCropModel = null },
+            onApply = { encoded ->
+                photoUri = encoded
+                pendingCropModel = null
+            }
+        )
+    }
 }
+

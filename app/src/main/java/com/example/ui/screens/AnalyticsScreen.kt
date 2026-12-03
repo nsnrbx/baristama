@@ -67,6 +67,7 @@ import com.example.ui.theme.StatusIzin
 import com.example.ui.theme.StatusSakit
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 import com.example.util.ExportUtils
 
 private val TIME_SCOPES = listOf("Tahunan", "Semester", "Bulanan", "Mingguan", "Harian")
@@ -98,7 +99,8 @@ fun AnalyticsScreen(viewModel: BaristamaViewModel) {
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val recordsState by viewModel.recordsState.collectAsStateWithLifecycle()
 
-    val members = (membersState as? UiState.Success)?.data.orEmpty()
+    val allMembers = (membersState as? UiState.Success)?.data.orEmpty()
+    val members = remember(allMembers) { allMembers.filter { !it.isAlumni } }
     val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
     val records = (recordsState as? UiState.Success)?.data.orEmpty()
 
@@ -108,12 +110,12 @@ fun AnalyticsScreen(viewModel: BaristamaViewModel) {
     var classFilter by remember { mutableStateOf("Semua") }
 
     val scopedSessions = remember(sessions, timeScope) {
-        val sorted = sessions.sortedByDescending { it.date }
+        val sorted = sessions.sortedByDescending { DateUtils.toSortableKey(it.date) }
         when (timeScope) {
             "Harian" -> sorted.take(1)
             "Mingguan" -> sorted.take(2)
-            "Bulanan" -> sorted.filter { it.date.startsWith("2026-12") || it.date.startsWith("2026-11") }
-            "Semester" -> sorted.filter { (it.date.drop(5).take(2).toIntOrNull() ?: 0) >= 7 }
+            "Bulanan" -> sorted.filter { DateUtils.isSameOrPrevMonth(it.date) }
+            "Semester" -> sorted.filter { DateUtils.extractMonthInt(it.date) >= 7 }
             else -> sorted
         }
     }
@@ -157,13 +159,15 @@ fun AnalyticsScreen(viewModel: BaristamaViewModel) {
     }.map { it.percentage }.let { if (it.isEmpty()) 0f else it.average().toFloat() }
 
     val monthlyTrend = remember(scopedSessions, scopedRecords) {
-        scopedSessions.sortedBy { it.date }.groupBy { it.date.take(7) }.map { (ym, ses) ->
-            val ids = ses.map { it.id }.toSet()
-            val recs = scopedRecords.filter { it.sessionId in ids }
-            val h = recs.count { it.attendanceStatus == AttendanceStatus.HADIR }
-            val pct = if (recs.isEmpty()) 0f else (h * 100f / recs.size)
-            ym.takeLast(2) to pct
-        }
+        scopedSessions.sortedBy { DateUtils.toSortableKey(it.date) }
+            .groupBy { DateUtils.extractMonthLabel(it.date) }
+            .map { (monthLabel, ses) ->
+                val ids = ses.map { it.id }.toSet()
+                val recs = scopedRecords.filter { it.sessionId in ids }
+                val h = recs.count { it.attendanceStatus == AttendanceStatus.HADIR }
+                val pct = if (recs.isEmpty()) 0f else (h * 100f / recs.size)
+                monthLabel.take(2) to pct
+            }
     }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(

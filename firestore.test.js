@@ -656,8 +656,6 @@ test("Verified online student portal allows scoped reads and quiz attempt creati
   // Admin-only collections remain strictly blocked
   await assertFails(aliceBase.collection("staffAccounts").get());
   await assertFails(aliceBase.collection("staffAccounts").doc("st_1").get());
-  await assertFails(aliceBase.collection("attendanceSessions").get());
-  await assertFails(aliceBase.collection("attendanceRecords").get());
   await assertFails(aliceBase.collection("inventoryItems").get());
 
   // Student-portal public workspace collections can be read when workspace exists
@@ -665,6 +663,72 @@ test("Verified online student portal allows scoped reads and quiz attempt creati
   await assertSucceeds(aliceBase.collection("appConfig").get());
   await assertSucceeds(aliceBase.collection("agendaEvents").get());
   await assertSucceeds(aliceBase.collection("assessments").get());
+  await assertSucceeds(aliceBase.collection("attendanceSessions").get());
+  await assertSucceeds(aliceBase.collection("attendanceRecords").get());
+
+  // Student can update own biodata + Base64 photoUri, but cannot alter className/status/roleInRegu
+  await assertSucceeds(
+    aliceBase.collection("members").doc("mem_1").update({
+      birthPlace: "Bandung",
+      birthDate: "15-04-2015",
+      parentName: "Ibu Rina",
+      parentPhone: "08123456789",
+      address: "Rancaekek",
+      photoUri: "data:image/jpeg;base64,AAAA",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceBase.collection("members").doc("mem_1").update({
+      status: "Alumni",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Student can submit QR check-in (HADIR only, matching sessionId_memberId & existing session)
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context
+      .firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("attendanceSessions")
+      .doc("ses_live")
+      .set({
+        userId: ALICE_UID,
+        date: "03-12-2026",
+        topic: "Latihan Tali Temali",
+        reguFilter: "Semua",
+        classFilter: "Semua",
+        createdBy: "Pembina",
+        createdAt: past,
+        updatedAt: past,
+      });
+  });
+
+  await assertSucceeds(
+    aliceBase.collection("attendanceRecords").doc("ses_live_mem_1").set({
+      userId: ALICE_UID,
+      sessionId: "ses_live",
+      memberId: "mem_1",
+      date: "03-12-2026",
+      status: "HADIR",
+      note: "Hadir via Scan QR (Raka Pratama)",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    aliceBase.collection("attendanceRecords").doc("ses_live_mem_2").set({
+      userId: ALICE_UID,
+      sessionId: "ses_live",
+      memberId: "mem_2",
+      date: "03-12-2026",
+      status: "ALPA",
+      note: "Tampered",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
 
   // Student can submit quizAttempts, cannot update/delete or tamper with admin collections
   await assertSucceeds(
@@ -690,6 +754,97 @@ test("Verified online student portal allows scoped reads and quiz attempt creati
   await assertFails(
     aliceBase.collection("appConfig").doc("default_config").update({
       appName: "Tampered",
+      updatedAt: past,
+    })
+  );
+});
+
+test("PDF learning materials, pdfChunks, trophyCount, and 7 custom appConfig images succeed for owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const base = aliceDb.collection("users").doc(ALICE_UID);
+  const past = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    base.collection("learningMaterials").doc("mat_pdf").set({
+      userId: ALICE_UID,
+      title: "Buku Saku Penggalang",
+      category: "A. Pengetahuan Kepramukaan",
+      description: "Materi PDF resmi gudep",
+      objectives: "Mempelajari SKU Penggalang",
+      content: "Materi PDF: sku_penggalang.pdf",
+      pdfFileName: "sku_penggalang.pdf",
+      pdfPageCount: 12,
+      pdfData: "",
+      pdfChunkCount: 1,
+      completed: false,
+      createdBy: "Pembina",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    base
+      .collection("learningMaterials")
+      .doc("mat_pdf")
+      .collection("pdfChunks")
+      .doc("0")
+      .set({
+        userId: ALICE_UID,
+        materialId: "mat_pdf",
+        chunkIndex: 0,
+        chunkData: "JVBERi0xLjQK",
+        createdAt: past,
+      })
+  );
+
+  await assertSucceeds(
+    base.collection("achievements").doc("ach_multi").set({
+      userId: ALICE_UID,
+      title: "LT-II Kwarran Rancaekek",
+      level: "Kwartir Ranting",
+      date: "18-10-2026",
+      participantOrRegu: "Regu Meong Congkok",
+      competitionCategory: "LT-II",
+      rank: "Juara Umum",
+      trophyCount: 4,
+      description: "Meraih 4 piala dari berbagai mata lomba",
+      photoUri: "data:image/jpeg;base64,AAAA",
+      certificateNote: "Piagam resmi",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    base.collection("appConfig").doc("main").set({
+      userId: ALICE_UID,
+      appName: "Baristama",
+      appSubtitle: "Scout Management System",
+      schoolName: "SDN Kencana Indah 02",
+      gudepNumber: "22.119-22.120",
+      kwarranName: "Rancaekek",
+      reguPutraName: "Meong Congkok",
+      reguPutriName: "Bougenville",
+      tagline: "Aktif, Kreatif, Berkarakter.",
+      heroBannerNote: "",
+      customLogoUri: "data:image/jpeg;base64,AAAA",
+      customHeroBannerUri: "data:image/jpeg;base64,BBBB",
+      customLearningImageUri: "data:image/jpeg;base64,CCCC",
+      customQuizImageUri: "data:image/jpeg;base64,DDDD",
+      customAgendaImageUri: "data:image/jpeg;base64,EEEE",
+      customAchievementsImageUri: "data:image/jpeg;base64,FFFF",
+      customGalleryFallbackUri: "data:image/jpeg;base64,GGGG",
+      themeColorKey: "MERAH",
+      themeMode: "SYSTEM",
+      studentAllowLearning: true,
+      studentAllowQuiz: true,
+      studentAllowAgenda: true,
+      studentAllowAssessment: true,
+      studentAllowAchievements: true,
+      studentAllowGallery: true,
+      studentAllowQrCard: true,
+      createdAt: past,
       updatedAt: past,
     })
   );

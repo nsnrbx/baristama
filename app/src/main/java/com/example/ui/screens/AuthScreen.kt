@@ -79,6 +79,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.firebase.BaristamaRepository
 import com.example.data.firebase.OnlineMemberSession
@@ -87,6 +88,7 @@ import com.example.data.firebase.onGoogleSignInClicked
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
 import com.example.ui.components.BaristamaEmblem
+import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
@@ -598,15 +600,30 @@ fun AuthScreen(
                                     }
                                 }
 
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_scout_hero),
-                                    contentDescription = "Kegiatan Pramuka ${appConfig.appName}",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(124.dp)
-                                        .clip(RoundedCornerShape(16.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
+                                val heroBannerModel = remember(appConfig.customHeroBannerUri) {
+                                    decodePhotoModel(appConfig.customHeroBannerUri)
+                                }
+                                if (heroBannerModel != null) {
+                                    AsyncImage(
+                                        model = heroBannerModel,
+                                        contentDescription = "Kegiatan Pramuka ${appConfig.appName}",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(124.dp)
+                                            .clip(RoundedCornerShape(16.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_scout_hero),
+                                        contentDescription = "Kegiatan Pramuka ${appConfig.appName}",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(124.dp)
+                                            .clip(RoundedCornerShape(16.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
 
                                 val currentGoogleUser = Firebase.auth.currentUser
                                 if (currentGoogleUser != null) {

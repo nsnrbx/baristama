@@ -71,6 +71,7 @@ import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.StatusHadir
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 import com.example.util.ExportUtils
 
 private val characterAspects = listOf(
@@ -100,9 +101,11 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
     val assessmentsState by viewModel.assessmentsState.collectAsStateWithLifecycle()
 
-    val members = (membersState as? UiState.Success)?.data.orEmpty()
-    val memberMap = members.associateBy { it.id }
-    val allAssessments = (assessmentsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
+    val allMembers = (membersState as? UiState.Success)?.data.orEmpty()
+    val activeMembers = remember(allMembers) { allMembers.filter { !it.isAlumni } }
+    val memberMap = allMembers.associateBy { it.id }
+    val allAssessments = (assessmentsState as? UiState.Success)?.data.orEmpty()
+        .sortedByDescending { DateUtils.toSortableKey(it.date) }
 
     val isStudent = activeRole == AppRole.ANGGOTA || viewModel.isMemberPinSession
     val canEdit = !isStudent
@@ -148,7 +151,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
 
     Scaffold(
         floatingActionButton = {
-            if (canEdit && members.isNotEmpty()) {
+            if (canEdit && activeMembers.isNotEmpty()) {
                 FloatingActionButton(
                     onClick = { showCreateDialog = true },
                     containerColor = primaryColor,
@@ -278,7 +281,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(member?.fullName ?: "Anggota", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                            Text("${a.periodLabel} • ${a.date} • ${a.evaluatorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("${a.periodLabel} • ${DateUtils.formatDdMmYyyy(a.date)} • ${a.evaluatorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(8.dp)) {
                                             Text(
@@ -320,8 +323,8 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    if (showCreateDialog && members.isNotEmpty()) {
-        var selectedMember by remember { mutableStateOf(members.first()) }
+    if (showCreateDialog && activeMembers.isNotEmpty()) {
+        var selectedMember by remember { mutableStateOf(activeMembers.first()) }
         var periodLabel by remember { mutableStateOf("Semester Ganjil 2026") }
         var coachNotes by remember { mutableStateOf("") }
         val charScores = remember { mutableStateMapOf<String, Long>().apply { characterAspects.forEach { put(it, 3L) } } }
@@ -339,9 +342,9 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
                     SimpleDropdownField(
                         label = "Pilih Anggota",
                         value = "${selectedMember.fullName} (${selectedMember.regu})",
-                        options = members.map { "${it.fullName} (${it.regu})" }
+                        options = activeMembers.map { "${it.fullName} (${it.regu})" }
                     ) { label ->
-                        selectedMember = members.firstOrNull { "${it.fullName} (${it.regu})" == label } ?: members.first()
+                        selectedMember = activeMembers.firstOrNull { "${it.fullName} (${it.regu})" == label } ?: activeMembers.first()
                     }
                     OutlinedTextField(value = periodLabel, onValueChange = { periodLabel = it }, label = { Text("Periode Penilaian") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
@@ -368,7 +371,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
                     viewModel.saveAssessment(
                         MemberAssessment(
                             memberId = selectedMember.id,
-                            date = "2026-12-02",
+                            date = DateUtils.todayDdMmYyyy(),
                             periodLabel = periodLabel,
                             characterScores = charScores.toMap(),
                             knowledgeScores = knowScores.toMap(),

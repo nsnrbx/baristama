@@ -9,6 +9,7 @@ import com.example.data.model.AgendaEvent
 import com.example.data.model.Announcement
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
+import com.example.data.model.AttendanceStatus
 import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.GalleryPhoto
 import com.example.data.model.InventoryItem

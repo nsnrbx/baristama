@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -90,12 +91,12 @@ import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaEmblem
 import com.example.ui.components.BaristamaScrollableTabs
-import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.ScoutCream
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
@@ -105,6 +106,7 @@ import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 import com.example.util.ExportUtils
 import com.example.util.QrBitmapImage
 
@@ -117,28 +119,31 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     val staffState by viewModel.staffAccountsState.collectAsStateWithLifecycle()
 
     val allMembers = (membersState as? UiState.Success)?.data.orEmpty()
+    val activeMembers = remember(allMembers) { allMembers.filter { !it.isAlumni } }
+    val alumniMembers = remember(allMembers) { allMembers.filter { it.isAlumni } }
     val staffAccounts = (staffState as? UiState.Success)?.data.orEmpty()
     val accountByMemberId = remember(staffAccounts) {
         staffAccounts.filter { it.linkedMemberId.isNotBlank() }.associateBy { it.linkedMemberId }
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Anggota, 1: Akun PIN, 2: Kartu & QR
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Anggota Aktif, 1: Telah Lulus (Alumni), 2: Akun PIN, 3: Kartu QR
     var searchQuery by remember { mutableStateOf("") }
     var reguFilter by remember { mutableStateOf("Semua") }
     var classFilter by remember { mutableStateOf("Semua") }
     var editingMember by remember { mutableStateOf<ScoutMember?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
+    var formDefaultAlumni by remember { mutableStateOf(false) }
     var cardMember by remember { mutableStateOf<ScoutMember?>(null) }
     var accountDialogSeed by remember { mutableStateOf<StaffAccount?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var photoEditTargetMember by remember { mutableStateOf<ScoutMember?>(null) }
-    var quickPhotoSourceUri by remember { mutableStateOf<Uri?>(null) }
+    var quickPhotoSourceModel by remember { mutableStateOf<Any?>(null) }
 
     val quickPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            quickPhotoSourceUri = uri
+            quickPhotoSourceModel = uri
         } else {
             photoEditTargetMember = null
         }
@@ -150,14 +155,24 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
 
     val reguOptions = listOf(appConfig.reguPutraName, appConfig.reguPutriName).distinct()
 
-    val filteredMembers = remember(allMembers, searchQuery, reguFilter, classFilter) {
-        allMembers.filter { m ->
+    val filteredMembers = remember(activeMembers, searchQuery, reguFilter, classFilter) {
+        activeMembers.filter { m ->
             val matchQuery = searchQuery.isBlank() ||
                 m.fullName.contains(searchQuery, ignoreCase = true) ||
                 m.nia.contains(searchQuery, ignoreCase = true)
             val matchRegu = reguFilter == "Semua" || m.regu == reguFilter
             val matchClass = classFilter == "Semua" || m.className == classFilter
             matchQuery && matchRegu && matchClass
+        }.sortedBy { it.nia }
+    }
+
+    val filteredAlumni = remember(alumniMembers, searchQuery, reguFilter) {
+        alumniMembers.filter { m ->
+            val matchQuery = searchQuery.isBlank() ||
+                m.fullName.contains(searchQuery, ignoreCase = true) ||
+                m.nia.contains(searchQuery, ignoreCase = true)
+            val matchRegu = reguFilter == "Semua" || m.regu == reguFilter
+            matchQuery && matchRegu
         }.sortedBy { it.nia }
     }
 
@@ -219,14 +234,15 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            if (canEdit && selectedTab != 2) {
+            if (canEdit && selectedTab != 3) {
                 FloatingActionButton(
                     onClick = {
-                        if (selectedTab == 1 && isAdmin) {
+                        if (selectedTab == 2 && isAdmin) {
                             accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
                             showAccountDialog = true
                         } else {
                             editingMember = null
+                            formDefaultAlumni = (selectedTab == 1)
                             showFormDialog = true
                         }
                     },
@@ -234,7 +250,14 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                     contentColor = Color.White,
                     modifier = Modifier.testTag("add_member_fab")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = if (selectedTab == 1) "Buat Akun PIN" else "Tambah Anggota")
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = when (selectedTab) {
+                            2 -> "Buat Akun PIN"
+                            1 -> "Tambah Data Alumni"
+                            else -> "Tambah Anggota"
+                        }
+                    )
                 }
             }
         }
@@ -248,9 +271,10 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                BaristamaSegmentedTabs(
+                BaristamaScrollableTabs(
                     tabs = listOf(
-                        PillTabItem("Anggota (${allMembers.size})", Icons.Rounded.Groups, "members_tab_list"),
+                        PillTabItem("Anggota (${activeMembers.size})", Icons.Rounded.Groups, "members_tab_list"),
+                        PillTabItem("Telah Lulus (${alumniMembers.size})", Icons.Rounded.School, "members_tab_alumni"),
                         PillTabItem("Akun PIN (${staffAccounts.size})", Icons.Rounded.Key, "members_tab_accounts"),
                         PillTabItem("Kartu QR", Icons.Rounded.QrCode2, "members_tab_qr")
                     ),
@@ -361,7 +385,13 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                     },
                                     onEdit = {
                                         editingMember = member
+                                        formDefaultAlumni = false
                                         showFormDialog = true
+                                    },
+                                    onGraduateToAlumni = {
+                                        viewModel.saveMember(
+                                            member.copy(className = "Alumni", status = "Alumni")
+                                        )
                                     },
                                     onDelete = { viewModel.deleteMember(member.id) }
                                 )
@@ -372,6 +402,78 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                 }
 
                 1 -> {
+                    // ALUMNI ("TELAH LULUS") TAB
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            SectionHeader(
+                                title = "Daftar Anggota Telah Lulus (Alumni)",
+                                subtitle = "Arsip siswa kelas 4–6 yang telah lulus dari ${appConfig.schoolName}"
+                            )
+                        }
+                        item {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                label = { Text("Cari nama atau NIA alumni...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (filteredAlumni.isEmpty()) {
+                            item {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.School,
+                                    title = "Belum ada data alumni",
+                                    subtitle = "Pilih 'Alumni' pada kolom Kelas/Status atau ketuk tombol Luluskan pada kartu anggota."
+                                )
+                            }
+                        } else {
+                            items(filteredAlumni, key = { it.id }) { member ->
+                                val linkedAccount = accountByMemberId[member.id]
+                                MemberCardRow(
+                                    member = member,
+                                    linkedAccount = linkedAccount,
+                                    canEdit = canEdit,
+                                    isAdmin = isAdmin,
+                                    reguPutraName = appConfig.reguPutraName,
+                                    onOpenCard = { cardMember = member },
+                                    onManagePin = {
+                                        val suggestedUser = member.fullName.lowercase()
+                                            .replace(" ", "")
+                                            .filter { it.isLetterOrDigit() }
+                                            .take(12)
+                                            .ifBlank { member.nia.filter { it.isLetterOrDigit() } }
+                                        accountDialogSeed = linkedAccount ?: StaffAccount(
+                                            username = suggestedUser,
+                                            pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
+                                            fullName = member.fullName,
+                                            role = AppRole.ANGGOTA.name,
+                                            linkedMemberId = member.id,
+                                            active = true
+                                        )
+                                        showAccountDialog = true
+                                    },
+                                    onEdit = {
+                                        editingMember = member
+                                        formDefaultAlumni = true
+                                        showFormDialog = true
+                                    },
+                                    onGraduateToAlumni = null,
+                                    onDelete = { viewModel.deleteMember(member.id) }
+                                )
+                            }
+                        }
+                        item { Spacer(Modifier.height(72.dp)) }
+                    }
+                }
+
+                2 -> {
                     // MEMBER / STAFF USERNAME & PIN ACCOUNTS TAB
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -553,9 +655,10 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
                                             // Student Photo Portrait
-                                            if (member.photoUri.isNotBlank()) {
+                                            val memberPhotoModel = remember(member.photoUri) { decodePhotoModel(member.photoUri) }
+                                            if (memberPhotoModel != null) {
                                                 AsyncImage(
-                                                    model = member.photoUri,
+                                                    model = memberPhotoModel,
                                                     contentDescription = "Foto ${member.fullName}",
                                                     modifier = Modifier
                                                         .size(64.dp)
@@ -651,7 +754,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                         TextButton(
                                                             onClick = {
                                                                 photoEditTargetMember = member
-                                                                quickPhotoSourceUri = Uri.parse(member.photoUri)
+                                                                quickPhotoSourceModel = decodePhotoModel(member.photoUri) ?: member.photoUri
                                                             },
                                                             modifier = Modifier
                                                                 .heightIn(min = 48.dp)
@@ -687,6 +790,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     if (showFormDialog) {
         MemberFormDialog(
             initial = editingMember,
+            defaultAlumni = formDefaultAlumni,
             reguPutraName = appConfig.reguPutraName,
             reguPutriName = appConfig.reguPutriName,
             appPrefix = appConfig.appName.uppercase(),
@@ -718,17 +822,19 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     }
 
     val cropTarget = photoEditTargetMember
-    val cropSource = quickPhotoSourceUri
+    val cropSource = quickPhotoSourceModel
     if (cropTarget != null && cropSource != null) {
         PhotoCropResizeDialog(
-            sourceUri = cropSource,
+            sourceModel = cropSource,
+            title = "Edit & Resize Foto Anggota",
+            maxBase64Chars = 150_000,
             onDismiss = {
-                quickPhotoSourceUri = null
+                quickPhotoSourceModel = null
                 photoEditTargetMember = null
             },
             onApply = { savedUri ->
                 viewModel.saveMember(cropTarget.copy(photoUri = savedUri))
-                quickPhotoSourceUri = null
+                quickPhotoSourceModel = null
                 photoEditTargetMember = null
             }
         )
@@ -745,12 +851,21 @@ private fun MemberCardRow(
     onOpenCard: () -> Unit,
     onManagePin: () -> Unit,
     onEdit: () -> Unit,
+    onGraduateToAlumni: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val isPutra = member.regu.equals(reguPutraName, ignoreCase = true) || member.gender == "Putra"
-    val statusBg = if (member.status == "Aktif") StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val statusFg = if (member.status == "Aktif") StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant
+    val statusBg = when {
+        member.isAlumni -> ScoutGoldContainer
+        member.status == "Aktif" -> StatusHadirContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val statusFg = when {
+        member.isAlumni -> ScoutOnGoldContainer
+        member.status == "Aktif" -> StatusHadir
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Card(
         modifier = Modifier
@@ -773,9 +888,10 @@ private fun MemberCardRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (member.photoUri.isNotBlank()) {
+                val avatarModel = remember(member.photoUri) { decodePhotoModel(member.photoUri) }
+                if (avatarModel != null) {
                     AsyncImage(
-                        model = member.photoUri,
+                        model = avatarModel,
                         contentDescription = member.fullName,
                         modifier = Modifier
                             .size(46.dp)
@@ -940,6 +1056,19 @@ private fun MemberCardRow(
 
                 if (canEdit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onGraduateToAlumni != null && !member.isAlumni) {
+                            IconButton(
+                                onClick = onGraduateToAlumni,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.School,
+                                    contentDescription = "Luluskan ke Alumni",
+                                    tint = ScoutOnGoldContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onEdit,
                             modifier = Modifier.size(44.dp)
@@ -1017,9 +1146,10 @@ private fun DigitalMemberCardDialog(
                                 color = Color.White,
                                 modifier = Modifier.size(84.dp)
                             ) {
-                                if (member.photoUri.isNotBlank()) {
+                                val cardPhotoModel = remember(member.photoUri) { decodePhotoModel(member.photoUri) }
+                                if (cardPhotoModel != null) {
                                     AsyncImage(
-                                        model = member.photoUri,
+                                        model = cardPhotoModel,
                                         contentDescription = "Foto ${member.fullName}",
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop
@@ -1078,10 +1208,12 @@ private fun DigitalMemberCardDialog(
 
                         HorizontalDivider()
                         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("TTL: ${member.birthPlace.ifBlank { "-" }}, ${member.birthDate.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
+                            val birthDateDisplay = member.birthDate.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: "-"
+                            val joinDateDisplay = member.joinDate.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: "-"
+                            Text("TTL: ${member.birthPlace.ifBlank { "-" }}, $birthDateDisplay", style = MaterialTheme.typography.bodySmall)
                             Text("Wali: ${member.parentName.ifBlank { "-" }} (${member.parentPhone.ifBlank { "-" }})", style = MaterialTheme.typography.bodySmall)
                             Text("Alamat: ${member.address.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
-                            Text("Bergabung: ${member.joinDate.ifBlank { "-" }} • Status: ${member.status}", style = MaterialTheme.typography.bodySmall)
+                            Text("Bergabung: $joinDateDisplay • Status: ${member.status}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -1096,6 +1228,7 @@ private fun DigitalMemberCardDialog(
 @Composable
 private fun MemberFormDialog(
     initial: ScoutMember?,
+    defaultAlumni: Boolean = false,
     reguPutraName: String,
     reguPutriName: String,
     appPrefix: String,
@@ -1106,22 +1239,38 @@ private fun MemberFormDialog(
     var fullName by remember { mutableStateOf(initial?.fullName ?: "") }
     var gender by remember { mutableStateOf(initial?.gender ?: "Putra") }
     var birthPlace by remember { mutableStateOf(initial?.birthPlace ?: "Bandung") }
-    var birthDate by remember { mutableStateOf(initial?.birthDate ?: "2015-05-10") }
-    var className by remember { mutableStateOf(initial?.className ?: "Kelas 5") }
+    var birthDate by remember {
+        mutableStateOf(
+            initial?.birthDate?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: "10-05-2015"
+        )
+    }
+    var className by remember {
+        mutableStateOf(
+            initial?.className ?: if (defaultAlumni) "Alumni" else "Kelas 5"
+        )
+    }
     var regu by remember { mutableStateOf(initial?.regu ?: reguPutraName) }
     var roleInRegu by remember { mutableStateOf(initial?.roleInRegu ?: "Anggota") }
     var address by remember { mutableStateOf(initial?.address ?: "") }
     var parentName by remember { mutableStateOf(initial?.parentName ?: "") }
     var parentPhone by remember { mutableStateOf(initial?.parentPhone ?: "") }
-    var joinDate by remember { mutableStateOf(initial?.joinDate ?: "2026-07-15") }
-    var status by remember { mutableStateOf(initial?.status ?: "Aktif") }
+    var joinDate by remember {
+        mutableStateOf(
+            initial?.joinDate?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: DateUtils.todayDdMmYyyy()
+        )
+    }
+    var status by remember {
+        mutableStateOf(
+            initial?.status ?: if (defaultAlumni) "Alumni" else "Aktif"
+        )
+    }
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
-    var pendingCropSourceUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCropSourceModel by remember { mutableStateOf<Any?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        uri?.let { pendingCropSourceUri = it }
+        uri?.let { pendingCropSourceModel = it }
     }
 
     val reguList = listOf(reguPutraName, reguPutriName).distinct()
@@ -1148,9 +1297,10 @@ private fun MemberFormDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (photoUri.isNotBlank()) {
+                        val previewPhotoModel = remember(photoUri) { decodePhotoModel(photoUri) }
+                        if (previewPhotoModel != null) {
                             AsyncImage(
-                                model = photoUri,
+                                model = previewPhotoModel,
                                 contentDescription = "Pratinjau foto anggota",
                                 modifier = Modifier
                                     .size(70.dp)
@@ -1191,7 +1341,9 @@ private fun MemberFormDialog(
                             if (photoUri.isNotBlank()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedButton(
-                                        onClick = { pendingCropSourceUri = Uri.parse(photoUri) },
+                                        onClick = {
+                                            pendingCropSourceModel = decodePhotoModel(photoUri) ?: photoUri
+                                        },
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1226,36 +1378,50 @@ private fun MemberFormDialog(
                     }
                 }
 
-                SimpleDropdownField("Kelas", className, listOf("Kelas 4", "Kelas 5", "Kelas 6")) { className = it }
+                SimpleDropdownField("Kelas", className, listOf("Kelas 4", "Kelas 5", "Kelas 6", "Alumni")) { selected ->
+                    className = selected
+                    if (selected == "Alumni") {
+                        status = "Alumni"
+                    } else if (status == "Alumni") {
+                        status = "Aktif"
+                    }
+                }
                 SimpleDropdownField("Regu", regu, reguList) { regu = it }
                 SimpleDropdownField("Jabatan", roleInRegu, listOf("Pinru", "Wapinru", "Sekretaris", "Bendahara", "Logistik", "P3K", "Anggota")) { roleInRegu = it }
                 OutlinedTextField(value = birthPlace, onValueChange = { birthPlace = it }, label = { Text("Tempat Lahir") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = birthDate, onValueChange = { birthDate = it }, label = { Text("Tanggal Lahir (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = birthDate, onValueChange = { birthDate = it }, label = { Text("Tanggal Lahir (DD-MM-YYYY)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = parentName, onValueChange = { parentName = it }, label = { Text("Nama Orang Tua/Wali") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = parentPhone, onValueChange = { parentPhone = it }, label = { Text("No. Telepon Orang Tua/Wali") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Alamat") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = joinDate, onValueChange = { joinDate = it }, label = { Text("Tanggal Bergabung") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                SimpleDropdownField("Status", status, listOf("Aktif", "Tidak Aktif", "Alumni")) { status = it }
+                OutlinedTextField(value = joinDate, onValueChange = { joinDate = it }, label = { Text("Tanggal Bergabung (DD-MM-YYYY)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                SimpleDropdownField("Status", status, listOf("Aktif", "Tidak Aktif", "Alumni")) { selected ->
+                    status = selected
+                    if (selected == "Alumni") {
+                        className = "Alumni"
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
                     val cleanNia = nia.trim()
+                    val normalizedBirth = if (birthDate.isNotBlank()) DateUtils.formatDdMmYyyy(birthDate) else ""
+                    val normalizedJoin = if (joinDate.isNotBlank()) DateUtils.formatDdMmYyyy(joinDate) else ""
                     onSave(
                         (initial ?: ScoutMember()).copy(
                             nia = cleanNia,
                             fullName = fullName.trim(),
                             gender = gender,
                             birthPlace = birthPlace,
-                            birthDate = birthDate,
+                            birthDate = normalizedBirth,
                             className = className,
                             regu = regu,
                             roleInRegu = roleInRegu,
                             address = address,
                             parentName = parentName,
                             parentPhone = parentPhone,
-                            joinDate = joinDate,
+                            joinDate = normalizedJoin,
                             status = status,
                             photoUri = photoUri,
                             qrCode = "${appPrefix.ifBlank { "BARISTAMA" }}:$cleanNia"
@@ -1272,13 +1438,15 @@ private fun MemberFormDialog(
         }
     )
 
-    pendingCropSourceUri?.let { cropUri ->
+    pendingCropSourceModel?.let { cropModel ->
         PhotoCropResizeDialog(
-            sourceUri = cropUri,
-            onDismiss = { pendingCropSourceUri = null },
+            sourceModel = cropModel,
+            title = "Edit & Resize Foto Anggota",
+            maxBase64Chars = 150_000,
+            onDismiss = { pendingCropSourceModel = null },
             onApply = { savedUri ->
                 photoUri = savedUri
-                pendingCropSourceUri = null
+                pendingCropSourceModel = null
             }
         )
     }

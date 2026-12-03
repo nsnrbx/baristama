@@ -79,6 +79,7 @@ import com.example.ui.theme.StatusIzin
 import com.example.ui.theme.StatusIzinContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 import com.example.util.ExportUtils
 
 private val INVENTORY_CATEGORIES = listOf(
@@ -121,7 +122,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
     val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
 
     val items = (inventoryState as? UiState.Success)?.data.orEmpty().sortedBy { it.name }
-    val transactions = (transactionsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.date }
+    val transactions = (transactionsState as? UiState.Success)?.data.orEmpty().sortedByDescending { DateUtils.toSortableKey(it.date) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf("Semua") }
@@ -173,7 +174,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                         "${item.quantity}",
                         "${item.availableQty}",
                         item.condition,
-                        item.purchaseDate,
+                        DateUtils.formatDdMmYyyy(item.purchaseDate),
                         item.storageLocation,
                         item.notes
                     )
@@ -359,7 +360,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                     if (item.notes.isNotBlank() || item.purchaseDate.isNotBlank()) {
                                         Text(
                                             text = listOfNotNull(
-                                                item.purchaseDate.takeIf { it.isNotBlank() }?.let { "Pengadaan: $it" },
+                                                item.purchaseDate.takeIf { it.isNotBlank() }?.let { "Pengadaan: ${DateUtils.formatDdMmYyyy(it)}" },
                                                 item.notes.takeIf { it.isNotBlank() }
                                             ).joinToString(" • "),
                                             style = MaterialTheme.typography.bodySmall,
@@ -436,7 +437,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                             )
                                         }
                                         Text(
-                                            text = tx.date,
+                                            text = DateUtils.formatDdMmYyyy(tx.date),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -494,7 +495,12 @@ private fun InventoryFormDialog(
     var quantityText by remember { mutableStateOf((initial?.quantity ?: 1L).toString()) }
     var availableText by remember { mutableStateOf((initial?.availableQty ?: initial?.quantity ?: 1L).toString()) }
     var condition by remember { mutableStateOf(initial?.condition ?: "Baik") }
-    var purchaseDate by remember { mutableStateOf(initial?.purchaseDate ?: "2026-12-01") }
+    var purchaseDate by remember {
+        mutableStateOf(
+            initial?.purchaseDate?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) }
+                ?: DateUtils.todayDdMmYyyy()
+        )
+    }
     var storageLocation by remember { mutableStateOf(initial?.storageLocation ?: "Gudang Pramuka Gudep") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
 
@@ -551,7 +557,7 @@ private fun InventoryFormDialog(
                 OutlinedTextField(
                     value = purchaseDate,
                     onValueChange = { purchaseDate = it },
-                    label = { Text("Tanggal Pengadaan (YYYY-MM-DD)") },
+                    label = { Text("Tanggal Pengadaan (DD-MM-YYYY)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -580,7 +586,7 @@ private fun InventoryFormDialog(
                             quantity = qty,
                             availableQty = avail,
                             condition = condition,
-                            purchaseDate = purchaseDate.trim(),
+                            purchaseDate = DateUtils.formatDdMmYyyy(purchaseDate.trim()),
                             storageLocation = storageLocation.trim(),
                             notes = notes.trim()
                         )
@@ -606,7 +612,7 @@ private fun InventoryTransactionDialog(
     var txType by remember { mutableStateOf("PINJAM") }
     var qtyText by remember { mutableStateOf("1") }
     var note by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf("2026-12-02") }
+    var date by remember { mutableStateOf(DateUtils.todayDdMmYyyy()) }
 
     val txOptions = listOf(
         "MASUK" to "Barang Masuk",
@@ -668,7 +674,7 @@ private fun InventoryTransactionDialog(
                 OutlinedTextField(
                     value = date,
                     onValueChange = { date = it },
-                    label = { Text("Tanggal Transaksi (YYYY-MM-DD)") },
+                    label = { Text("Tanggal Transaksi (DD-MM-YYYY)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -682,7 +688,7 @@ private fun InventoryTransactionDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSubmit(txType, parsedQty, note.trim(), date.trim()) },
+                onClick = { onSubmit(txType, parsedQty, note.trim(), DateUtils.formatDdMmYyyy(date.trim())) },
                 enabled = parsedQty >= 1L && date.trim().length >= 4
             ) {
                 Text("Catat Transaksi")

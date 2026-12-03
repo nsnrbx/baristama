@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -36,6 +43,7 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -97,6 +105,7 @@ fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
     NavMenu.DASHBOARD -> Icons.Rounded.Dashboard
     NavMenu.MEMBERS -> Icons.Rounded.Groups
     NavMenu.ATTENDANCE -> Icons.Rounded.FactCheck
+    NavMenu.SCAN_ATTENDANCE -> Icons.Rounded.QrCodeScanner
     NavMenu.ANALYTICS -> Icons.Rounded.Assessment
     NavMenu.LEARNING -> Icons.AutoMirrored.Rounded.MenuBook
     NavMenu.QUIZ -> Icons.Rounded.Quiz
@@ -106,6 +115,7 @@ fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
     NavMenu.ADMINISTRATION -> Icons.Rounded.FolderShared
     NavMenu.INVENTORY -> Icons.Rounded.Inventory2
     NavMenu.GALLERY -> Icons.Rounded.PhotoLibrary
+    NavMenu.PROFILE -> Icons.Rounded.AccountCircle
     NavMenu.SETTINGS -> Icons.Rounded.Settings
 }
 
@@ -138,23 +148,34 @@ fun MainAppShell(
         }
     }
 
-    if (currentMenu != NavMenu.DASHBOARD) {
-        BackHandler { currentMenu = NavMenu.DASHBOARD }
+    BackHandler(enabled = drawerState.isOpen || currentMenu != NavMenu.DASHBOARD) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else {
+            currentMenu = NavMenu.DASHBOARD
+        }
     }
 
-    // Strict RBAC: Anggota (Siswa) ONLY sees enabled student features — zero access to attendance entry, grading CRUD, member roster CRUD, inventory, or admin reports.
+    // Strict RBAC: Anggota (Siswa) ONLY sees enabled student features + Scan Presensi + Profil Saya.
+    // Admin & Pembina do not scan member QRs for check-in; Pembina cannot access Administration.
     val visibleMenus = remember(activeRole, appConfig) {
         when (activeRole) {
-            AppRole.ADMIN -> NavMenu.entries.toList()
-            AppRole.PEMBINA -> NavMenu.entries.filter { it != NavMenu.ADMINISTRATION }
+            AppRole.ADMIN -> NavMenu.entries.filter {
+                it != NavMenu.SCAN_ATTENDANCE && it != NavMenu.PROFILE
+            }
+            AppRole.PEMBINA -> NavMenu.entries.filter {
+                it != NavMenu.ADMINISTRATION && it != NavMenu.SCAN_ATTENDANCE && it != NavMenu.PROFILE
+            }
             AppRole.ANGGOTA -> buildList {
                 add(NavMenu.DASHBOARD)
+                add(NavMenu.SCAN_ATTENDANCE)
                 if (appConfig.studentAllowLearning) add(NavMenu.LEARNING)
                 if (appConfig.studentAllowQuiz) add(NavMenu.QUIZ)
                 if (appConfig.studentAllowAgenda) add(NavMenu.AGENDA)
                 if (appConfig.studentAllowAssessment) add(NavMenu.ASSESSMENT)
                 if (appConfig.studentAllowAchievements) add(NavMenu.ACHIEVEMENTS)
                 if (appConfig.studentAllowGallery) add(NavMenu.GALLERY)
+                add(NavMenu.PROFILE)
                 add(NavMenu.SETTINGS)
             }
         }
@@ -170,11 +191,10 @@ fun MainAppShell(
         if (activeRole == AppRole.ANGGOTA) {
             val studentPreferred = listOf(
                 NavMenu.DASHBOARD,
+                NavMenu.SCAN_ATTENDANCE,
                 NavMenu.LEARNING,
-                NavMenu.QUIZ,
                 NavMenu.AGENDA,
-                NavMenu.ACHIEVEMENTS,
-                NavMenu.SETTINGS
+                NavMenu.PROFILE
             ).filter { it in visibleMenus }
             studentPreferred.take(5)
         } else {
@@ -470,7 +490,20 @@ fun MainAppShell(
                             .background(MaterialTheme.colorScheme.background)
                             .padding(innerPadding)
                     ) {
-                        Crossfade(targetState = currentMenu, label = "menu_crossfade") { menu ->
+                        AnimatedContent(
+                            targetState = currentMenu,
+                            transitionSpec = {
+                                val forward = targetState.ordinal >= initialState.ordinal
+                                (fadeIn(animationSpec = tween(220)) + slideInHorizontally(animationSpec = tween(240)) { width ->
+                                    if (forward) width / 8 else -width / 8
+                                }).togetherWith(
+                                    fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(220)) { width ->
+                                        if (forward) -width / 10 else width / 10
+                                    }
+                                )
+                            },
+                            label = "menu_transition"
+                        ) { menu ->
                             when (menu) {
                                 NavMenu.DASHBOARD -> DashboardScreen(
                                     viewModel = viewModel,
@@ -480,6 +513,7 @@ fun MainAppShell(
                                 )
                                 NavMenu.MEMBERS -> MembersScreen(viewModel = viewModel)
                                 NavMenu.ATTENDANCE -> AttendanceScreen(viewModel = viewModel)
+                                NavMenu.SCAN_ATTENDANCE -> StudentScanAttendanceScreen(viewModel = viewModel)
                                 NavMenu.ANALYTICS -> AnalyticsScreen(viewModel = viewModel)
                                 NavMenu.LEARNING -> LearningCenterScreen(
                                     viewModel = viewModel,
@@ -492,6 +526,10 @@ fun MainAppShell(
                                 NavMenu.ADMINISTRATION -> AdministrationScreen(viewModel = viewModel)
                                 NavMenu.INVENTORY -> InventoryScreen(viewModel = viewModel)
                                 NavMenu.GALLERY -> GalleryScreen(viewModel = viewModel)
+                                NavMenu.PROFILE -> StudentProfileScreen(
+                                    viewModel = viewModel,
+                                    onSignOut = onSignOut
+                                )
                                 NavMenu.SETTINGS -> SettingsScreen(
                                     viewModel = viewModel,
                                     onLockForMemberLogin = onLockForMemberLogin,

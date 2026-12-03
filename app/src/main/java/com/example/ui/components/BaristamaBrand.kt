@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.net.Uri
+import android.util.Base64
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -61,6 +63,27 @@ import com.example.ui.theme.StatusIzin
 import com.example.ui.theme.StatusIzinContainer
 import com.example.ui.theme.StatusSakit
 import com.example.ui.theme.StatusSakitContainer
+import java.io.File
+
+fun decodePhotoModel(raw: String): Any? {
+    val clean = raw.trim()
+    if (clean.isBlank()) return null
+    if (clean.startsWith("data:image", ignoreCase = true)) {
+        val b64 = clean.substringAfter("base64,", "")
+        if (b64.isNotBlank()) {
+            return runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+        }
+    }
+    if (clean.startsWith("http://", ignoreCase = true) ||
+        clean.startsWith("https://", ignoreCase = true) ||
+        clean.startsWith("content://", ignoreCase = true) ||
+        clean.startsWith("file://", ignoreCase = true)
+    ) {
+        return Uri.parse(clean)
+    }
+    val localFile = File(clean)
+    return if (localFile.exists()) localFile else clean
+}
 
 data class PillTabItem(
     val label: String,
@@ -213,9 +236,10 @@ fun BaristamaEmblem(
         color = Color(0xFFE9E9E9),
         border = BorderStroke(1.5.dp, ScoutGold)
     ) {
-        if (config.customLogoUri.isNotBlank()) {
+        val logoModel = decodePhotoModel(config.customLogoUri)
+        if (logoModel != null) {
             AsyncImage(
-                model = config.customLogoUri,
+                model = logoModel,
                 contentDescription = "Logo ${config.appName} ${config.schoolName}",
                 modifier = Modifier
                     .size(size)

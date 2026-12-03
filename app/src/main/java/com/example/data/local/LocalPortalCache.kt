@@ -156,6 +156,12 @@ class LocalPortalCache(context: Context) {
                             put("objectives", m.objectives)
                             put("content", m.content)
                             put("videoUrl", m.videoUrl)
+                            put("pdfFileName", m.pdfFileName)
+                            put("pdfPageCount", m.pdfPageCount)
+                            put("pdfChunkCount", m.pdfChunkCount)
+                            if (m.pdfData.length <= 700_000) {
+                                put("pdfData", m.pdfData)
+                            }
                             put("completed", m.completed)
                             put("createdBy", m.createdBy)
                         })
@@ -232,6 +238,7 @@ class LocalPortalCache(context: Context) {
                             put("participantOrRegu", a.participantOrRegu)
                             put("competitionCategory", a.competitionCategory)
                             put("rank", a.rank)
+                            put("trophyCount", a.trophyCount)
                             put("description", a.description)
                             put("photoUri", a.photoUri)
                             put("certificateNote", a.certificateNote)
@@ -509,6 +516,10 @@ private fun JSONArray?.toMaterialList(): List<LearningMaterial> {
             objectives = o.optString("objectives"),
             content = o.optString("content"),
             videoUrl = o.optString("videoUrl"),
+            pdfFileName = o.optString("pdfFileName"),
+            pdfPageCount = o.optLong("pdfPageCount", 0L),
+            pdfData = o.optString("pdfData"),
+            pdfChunkCount = o.optLong("pdfChunkCount", 0L),
             completed = o.optBoolean("completed", false),
             createdBy = o.optString("createdBy")
         )
@@ -609,6 +620,7 @@ private fun JSONArray?.toAchievementList(): List<Achievement> {
             participantOrRegu = o.optString("participantOrRegu"),
             competitionCategory = o.optString("competitionCategory"),
             rank = o.optString("rank"),
+            trophyCount = o.optLong("trophyCount", 1L).coerceAtLeast(1L),
             description = o.optString("description"),
             photoUri = o.optString("photoUri"),
             certificateNote = o.optString("certificateNote")
@@ -693,6 +705,11 @@ private fun BaristamaAppConfig.toJsonObject(): JSONObject = JSONObject().apply {
     put("heroBannerNote", heroBannerNote)
     put("customLogoUri", customLogoUri)
     put("customHeroBannerUri", customHeroBannerUri)
+    put("customLearningImageUri", customLearningImageUri)
+    put("customQuizImageUri", customQuizImageUri)
+    put("customAgendaImageUri", customAgendaImageUri)
+    put("customAchievementsImageUri", customAchievementsImageUri)
+    put("customGalleryFallbackUri", customGalleryFallbackUri)
     put("themeColorKey", themeColorKey)
     put("themeMode", themeMode)
     put("studentAllowLearning", studentAllowLearning)
@@ -718,6 +735,11 @@ private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
         heroBannerNote = optString("heroBannerNote", ""),
         customLogoUri = optString("customLogoUri", ""),
         customHeroBannerUri = optString("customHeroBannerUri", ""),
+        customLearningImageUri = optString("customLearningImageUri", ""),
+        customQuizImageUri = optString("customQuizImageUri", ""),
+        customAgendaImageUri = optString("customAgendaImageUri", ""),
+        customAchievementsImageUri = optString("customAchievementsImageUri", ""),
+        customGalleryFallbackUri = optString("customGalleryFallbackUri", ""),
         themeColorKey = optString("themeColorKey", "MERAH").ifBlank { "MERAH" },
         themeMode = optString("themeMode", "SYSTEM").ifBlank { "SYSTEM" },
         studentAllowLearning = optBoolean("studentAllowLearning", true),

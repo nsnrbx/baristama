@@ -21,12 +21,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
@@ -55,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +79,7 @@ import com.example.ui.components.HorizontalBarChart
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatMetricCard
+import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
@@ -86,6 +90,7 @@ import com.example.ui.theme.StatusIzin
 import com.example.ui.theme.StatusSakit
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 
 @Composable
 fun DashboardScreen(
@@ -119,28 +124,39 @@ fun DashboardScreen(
     var showAnnouncementDialog by remember { mutableStateOf(false) }
 
     val isStudent = activeRole == AppRole.ANGGOTA
+    val activeMembers = remember(members) { members.filter { !it.isAlumni } }
+    val alumniCount = remember(members) { members.count { it.isAlumni } }
     val linkedMember = remember(members, linkedMemberId) {
         if (linkedMemberId.isBlank()) null else members.firstOrNull { it.id == linkedMemberId }
     }
 
     val filteredSessions = remember(sessions, periodTabIndex) {
+        val (curY, curM) = DateUtils.currentMonthYearPairs()
         when (periodTabIndex) {
-            1 -> sessions.filter { (it.date.drop(5).take(2).toIntOrNull() ?: 0) in 7..12 }
-            2 -> sessions.filter { it.date.startsWith("2026-12") }
+            1 -> sessions.filter { DateUtils.extractMonthInt(it.date) in 7..12 }
+            2 -> sessions.filter {
+                val p = DateUtils.parseParts(it.date)
+                p != null && p.first == curY && p.second == curM
+            }
             else -> sessions
         }
     }
     val validSessionIds = filteredSessions.map { it.id }.toSet()
     val filteredRecords = records.filter { it.sessionId in validSessionIds }
 
-    val totalMembers = members.size
-    val putraCount = members.count { it.gender == "Putra" }
-    val putriCount = members.count { it.gender == "Putri" }
-    val meongCount = members.count { it.regu == "Meong Congkok" }
-    val bougenCount = members.count { it.regu == "Bougenville" }
-    val classGroups = members.groupBy { it.className }.toSortedMap()
+    val totalMembers = activeMembers.size
+    val putraCount = activeMembers.count { it.gender == "Putra" }
+    val putriCount = activeMembers.count { it.gender == "Putri" }
+    val meongCount = activeMembers.count {
+        it.regu.equals(appConfig.reguPutraName, ignoreCase = true) || it.gender == "Putra"
+    }
+    val bougenCount = activeMembers.count {
+        it.regu.equals(appConfig.reguPutriName, ignoreCase = true) || it.gender == "Putri"
+    }
+    val classGroups = activeMembers.groupBy { it.className }.toSortedMap()
 
-    val latestSession = filteredSessions.maxByOrNull { it.date } ?: sessions.maxByOrNull { it.date }
+    val latestSession = filteredSessions.maxByOrNull { DateUtils.toSortableKey(it.date) }
+        ?: sessions.maxByOrNull { DateUtils.toSortableKey(it.date) }
     val latestRecs = if (latestSession != null) records.filter { it.sessionId == latestSession.id } else emptyList()
     val todayHadir = latestRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
     val todayIzin = latestRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
@@ -150,27 +166,33 @@ fun DashboardScreen(
     val totalHadirAll = filteredRecords.count { it.attendanceStatus == AttendanceStatus.HADIR }
     val avgPct = if (filteredRecords.isEmpty()) 0.0 else (totalHadirAll * 100.0 / filteredRecords.size)
 
-    val memberStats = remember(members, filteredSessions, filteredRecords) {
-        BaristamaViewModel.computeMemberStats(members, filteredSessions, filteredRecords)
+    val memberStats = remember(activeMembers, filteredSessions, filteredRecords) {
+        BaristamaViewModel.computeMemberStats(activeMembers, filteredSessions, filteredRecords)
             .sortedByDescending { it.percentage }
     }
     val topAttendanceMember = memberStats.firstOrNull()
     val topQuizMember = quizAttempts.maxByOrNull { it.score }
-    val nextAgenda = agenda.filter { it.status != "Selesai" }.minByOrNull { it.date }
+    val nextAgenda = agenda.filter { it.status != "Selesai" }.minByOrNull { DateUtils.toSortableKey(it.date) }
+    val totalTrophies = remember(achievements) { achievements.sumOf { it.trophyCount.coerceAtLeast(1L) } }
 
     val monthlyTrend = remember(filteredSessions, filteredRecords) {
-        val grouped = filteredSessions.sortedBy { it.date }.groupBy { it.date.take(7) }
-        grouped.entries.map { (ym, sessList) ->
+        val grouped = filteredSessions.sortedBy { DateUtils.toSortableKey(it.date) }
+            .groupBy { DateUtils.extractMonthLabel(it.date) }
+        grouped.entries.map { (monthLabel, sessList) ->
             val ids = sessList.map { it.id }.toSet()
             val recs = filteredRecords.filter { it.sessionId in ids }
             val h = recs.count { it.attendanceStatus == AttendanceStatus.HADIR }
             val pct = if (recs.isEmpty()) 0f else (h * 100f / recs.size)
-            ym.takeLast(2) to pct
+            monthLabel.take(2) to pct
         }
     }
 
-    val meongStats = memberStats.filter { it.member.regu == "Meong Congkok" }
-    val bougenStats = memberStats.filter { it.member.regu == "Bougenville" }
+    val meongStats = memberStats.filter {
+        it.member.regu.equals(appConfig.reguPutraName, ignoreCase = true) || it.member.gender == "Putra"
+    }
+    val bougenStats = memberStats.filter {
+        it.member.regu.equals(appConfig.reguPutriName, ignoreCase = true) || it.member.gender == "Putri"
+    }
     val meongAvg = if (meongStats.isEmpty()) 0f else meongStats.map { it.percentage }.average().toFloat()
     val bougenAvg = if (bougenStats.isEmpty()) 0f else bougenStats.map { it.percentage }.average().toFloat()
 
@@ -188,9 +210,12 @@ fun DashboardScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    if (appConfig.customHeroBannerUri.isNotBlank()) {
+                    val heroBannerModel = remember(appConfig.customHeroBannerUri) {
+                        decodePhotoModel(appConfig.customHeroBannerUri)
+                    }
+                    if (heroBannerModel != null) {
                         AsyncImage(
-                            model = appConfig.customHeroBannerUri,
+                            model = heroBannerModel,
                             contentDescription = null,
                             modifier = Modifier.matchParentSize(),
                             contentScale = ContentScale.Crop,
@@ -265,7 +290,37 @@ fun DashboardScreen(
         }
 
         if (isStudent) {
-            // STUDENT DASHBOARD: ONLY Student-relevant cards!
+            // STUDENT DASHBOARD: Scan Presensi & Profil shortcuts + Student-relevant cards
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StatMetricCard(
+                        title = "Scan Presensi",
+                        value = "QR",
+                        subtitle = "Absen latihan dari HP",
+                        icon = Icons.Rounded.QrCodeScanner,
+                        accentColor = StatusHadir,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("student_quick_scan_card")
+                            .clickable { onNavigate(NavMenu.SCAN_ATTENDANCE) }
+                    )
+                    StatMetricCard(
+                        title = "Profil & Biodata",
+                        value = linkedMember?.className ?: "Saya",
+                        subtitle = "Foto profil & biodata",
+                        icon = Icons.Rounded.AccountCircle,
+                        accentColor = primaryColor,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("student_quick_profile_card")
+                            .clickable { onNavigate(NavMenu.PROFILE) }
+                    )
+                }
+            }
+
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -275,7 +330,7 @@ fun DashboardScreen(
                     StatMetricCard(
                         title = "Pusat Belajar",
                         value = "$completedMats/${materials.size}",
-                        subtitle = "Materi selesai dipelajari",
+                        subtitle = "Materi & modul PDF",
                         icon = Icons.AutoMirrored.Rounded.MenuBook,
                         accentColor = ScoutRed,
                         modifier = Modifier
@@ -284,8 +339,8 @@ fun DashboardScreen(
                     )
                     StatMetricCard(
                         title = "Kuis & Prestasi",
-                        value = "${achievements.size}",
-                        subtitle = "${quizAttempts.size} riwayat kuis",
+                        value = "$totalTrophies",
+                        subtitle = "${achievements.size} lomba • ${quizAttempts.size} kuis",
                         icon = Icons.Rounded.Quiz,
                         accentColor = ScoutGold,
                         modifier = Modifier
@@ -334,9 +389,10 @@ fun DashboardScreen(
                 SectionHeader(
                     title = "Statistik Keanggotaan",
                     subtitle = if (classGroups.isEmpty()) {
-                        "Belum ada anggota terdaftar. Tambah di menu Data Anggota."
+                        if (alumniCount > 0) "Aktif kosong • $alumniCount alumni tercatat." else "Belum ada anggota terdaftar. Tambah di menu Data Anggota."
                     } else {
-                        "Per kelas: ${classGroups.entries.joinToString(" • ") { "${it.key} (${it.value.size})" }}"
+                        val alumniSuffix = if (alumniCount > 0) " • Alumni ($alumniCount)" else ""
+                        "Per kelas: ${classGroups.entries.joinToString(" • ") { "${it.key} (${it.value.size})" }}$alumniSuffix"
                     }
                 )
                 Spacer(Modifier.height(10.dp))
@@ -366,7 +422,7 @@ fun DashboardScreen(
             item {
                 SectionHeader(
                     title = "Rekap Latihan Terakhir",
-                    subtitle = latestSession?.let { "${it.date} — ${it.topic}" } ?: "Belum ada sesi absensi latihan",
+                    subtitle = latestSession?.let { "${DateUtils.formatDdMmYyyy(it.date)} — ${it.topic}" } ?: "Belum ada sesi absensi latihan",
                     trailing = {
                         TextButton(onClick = { onNavigate(NavMenu.ATTENDANCE) }) {
                             Text("Isi Absensi")
@@ -456,16 +512,16 @@ fun DashboardScreen(
                             }
                             DonutBreakdownChart(
                                 items = listOf(
-                                    ChartSeriesItem("Meong Congkok", meongCount.toFloat(), ScoutRed),
-                                    ChartSeriesItem("Bougenville", bougenCount.toFloat(), ScoutGold)
+                                    ChartSeriesItem(appConfig.reguPutraName, meongCount.toFloat(), ScoutRed),
+                                    ChartSeriesItem(appConfig.reguPutriName, bougenCount.toFloat(), ScoutGold)
                                 ),
                                 centerLabel = "Anggota",
                                 centerValue = "$totalMembers"
                             )
                             HorizontalBarChart(
                                 items = listOf(
-                                    ChartSeriesItem("Kehadiran Meong Congkok", meongAvg, ScoutRed),
-                                    ChartSeriesItem("Kehadiran Bougenville", bougenAvg, ScoutGold)
+                                    ChartSeriesItem("Kehadiran ${appConfig.reguPutraName}", meongAvg, ScoutRed),
+                                    ChartSeriesItem("Kehadiran ${appConfig.reguPutriName}", bougenAvg, ScoutGold)
                                 )
                             )
                         }
@@ -505,7 +561,7 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = nextAgenda?.let { "${it.date} • ${it.time} • ${it.location}" } ?: "Ketuk untuk melihat kalender kegiatan",
+                            text = nextAgenda?.let { "${DateUtils.formatDdMmYyyy(it.date)} • ${it.time} • ${it.location}" } ?: "Ketuk untuk melihat kalender kegiatan",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -530,7 +586,7 @@ fun DashboardScreen(
                                 }
                             }
                         )
-                        agenda.sortedBy { it.date }.take(4).forEach { ev ->
+                        agenda.sortedBy { DateUtils.toSortableKey(it.date) }.take(4).forEach { ev ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -541,7 +597,7 @@ fun DashboardScreen(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text(
-                                        text = ev.date.takeLast(5),
+                                        text = DateUtils.formatDdMmYyyy(ev.date).take(5),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = ScoutOnGoldContainer,
@@ -599,7 +655,7 @@ fun DashboardScreen(
                                         Text(ann.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Text(ann.body, style = MaterialTheme.typography.bodySmall)
                                         Spacer(Modifier.height(4.dp))
-                                        Text("${ann.author} • ${ann.date}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${ann.author} • ${DateUtils.formatDdMmYyyy(ann.date)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (!isStudent) {
                                         IconButton(onClick = { viewModel.deleteAnnouncement(ann.id) }) {
@@ -652,7 +708,7 @@ fun DashboardScreen(
                                 title = title,
                                 body = body,
                                 author = viewModel.activePortalName.value,
-                                date = "2026-12-02",
+                                date = DateUtils.todayDdMmYyyy(),
                                 pinned = pinned
                             )
                         )

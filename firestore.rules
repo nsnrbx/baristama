@@ -111,7 +111,7 @@ service cloud.firestore {
              isOptStr(data, 'parentPhone', 30) &&
              isOptStr(data, 'joinDate', 40) &&
              (data.status in ['Aktif', 'Tidak Aktif', 'Alumni']) &&
-             isOptStr(data, 'photoUri', 600) &&
+             isOptStr(data, 'photoUri', 350000) &&
              isReqStr(data, 'qrCode', 2, 120) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -144,10 +144,14 @@ service cloud.firestore {
       return data.userId == userId &&
              isReqStr(data, 'title', 2, 160) &&
              isReqStr(data, 'category', 2, 100) &&
-             isReqStr(data, 'description', 2, 600) &&
-             isReqStr(data, 'objectives', 2, 800) &&
-             isReqStr(data, 'content', 2, 8000) &&
+             isReqStr(data, 'description', 1, 600) &&
+             isReqStr(data, 'objectives', 1, 800) &&
+             isOptStr(data, 'content', 8000) &&
              isOptStr(data, 'videoUrl', 500) &&
+             isOptStr(data, 'pdfFileName', 260) &&
+             (!('pdfPageCount' in data) || (data.pdfPageCount is int && data.pdfPageCount >= 0 && data.pdfPageCount <= 2000)) &&
+             isOptStr(data, 'pdfData', 760000) &&
+             (!('pdfChunkCount' in data) || (data.pdfChunkCount is int && data.pdfChunkCount >= 0 && data.pdfChunkCount <= 50)) &&
              data.completed is bool &&
              isReqStr(data, 'createdBy', 1, 120) &&
              isValidTimestamp(data.createdAt) &&
@@ -219,8 +223,9 @@ service cloud.firestore {
              isReqStr(data, 'participantOrRegu', 2, 140) &&
              isReqStr(data, 'competitionCategory', 2, 100) &&
              isReqStr(data, 'rank', 1, 60) &&
+             (!('trophyCount' in data) || (data.trophyCount is int && data.trophyCount >= 1 && data.trophyCount <= 50)) &&
              isOptStr(data, 'description', 800) &&
-             isOptStr(data, 'photoUri', 600) &&
+             isOptStr(data, 'photoUri', 350000) &&
              isOptStr(data, 'certificateNote', 400) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -257,7 +262,7 @@ service cloud.firestore {
              isReqStr(data, 'date', 4, 30) &&
              isOptStr(data, 'description', 500) &&
              isReqStr(data, 'category', 2, 80) &&
-             isOptStr(data, 'photoUri', 600) &&
+             isOptStr(data, 'photoUri', 350000) &&
              isOptStr(data, 'presetKey', 60) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -285,8 +290,13 @@ service cloud.firestore {
              isReqStr(data, 'reguPutriName', 1, 80) &&
              isReqStr(data, 'tagline', 1, 140) &&
              isOptStr(data, 'heroBannerNote', 300) &&
-             isOptStr(data, 'customLogoUri', 600) &&
-             isOptStr(data, 'customHeroBannerUri', 600) &&
+             isOptStr(data, 'customLogoUri', 350000) &&
+             isOptStr(data, 'customHeroBannerUri', 350000) &&
+             isOptStr(data, 'customLearningImageUri', 350000) &&
+             isOptStr(data, 'customQuizImageUri', 350000) &&
+             isOptStr(data, 'customAgendaImageUri', 350000) &&
+             isOptStr(data, 'customAchievementsImageUri', 350000) &&
+             isOptStr(data, 'customGalleryFallbackUri', 350000) &&
              (data.themeColorKey in ['MERAH', 'COKLAT', 'BIRU', 'HIJAU', 'UNGU']) &&
              (data.themeMode in ['SYSTEM', 'LIGHT', 'DARK']) &&
              data.studentAllowLearning is bool &&
@@ -364,38 +374,70 @@ service cloud.firestore {
                          incoming().keys().hasAll(['userId', 'nia', 'fullName', 'gender', 'className', 'regu', 'roleInRegu', 'status', 'qrCode', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'nia', 'fullName', 'gender', 'birthPlace', 'birthDate', 'className', 'regu', 'roleInRegu', 'address', 'parentName', 'parentPhone', 'joinDate', 'status', 'photoUri', 'qrCode', 'createdAt', 'updatedAt']) &&
                          isValidScoutMember(incoming(), userId);
-        allow update: if isValidId(userId) && isValidId(memberId) && isValidScoutMember(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
+        allow update: if isValidId(userId) && isValidId(memberId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['nia', 'fullName', 'gender', 'birthPlace', 'birthDate', 'className', 'regu', 'roleInRegu', 'address', 'parentName', 'parentPhone', 'joinDate', 'status', 'photoUri', 'qrCode', 'updatedAt']);
+                         (
+                           (
+                             (isOwner(userId) || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['nia', 'fullName', 'gender', 'birthPlace', 'birthDate', 'className', 'regu', 'roleInRegu', 'address', 'parentName', 'parentPhone', 'joinDate', 'status', 'photoUri', 'qrCode', 'updatedAt'])
+                           ) ||
+                           (
+                             workspaceExists(userId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['birthPlace', 'birthDate', 'parentName', 'parentPhone', 'address', 'photoUri', 'updatedAt'])
+                           )
+                         ) &&
+                         isValidScoutMember(incoming(), userId);
         allow delete: if isValidId(userId) && isValidId(memberId) && (isOwner(userId) || isAdmin());
       }
 
       match /attendanceSessions/{sessionId} {
-        allow get: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'date', 'topic', 'createdBy', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'date', 'topic', 'reguFilter', 'classFilter', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
                          isValidAttendanceSession(incoming(), userId);
-        allow update: if isValidId(userId) && isValidId(sessionId) && isValidAttendanceSession(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
+        allow update: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['date', 'topic', 'reguFilter', 'classFilter', 'notes', 'createdBy', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['date', 'topic', 'reguFilter', 'classFilter', 'notes', 'createdBy', 'updatedAt']) &&
+                         isValidAttendanceSession(incoming(), userId);
         allow delete: if isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
       }
 
       match /attendanceRecords/{recordId} {
-        allow get: if isValidId(userId) && isValidId(recordId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow create: if isValidId(userId) && isValidId(recordId) && (isOwner(userId) || isAdmin()) &&
+        allow get: if isValidId(userId) && isValidId(recordId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+        allow create: if isValidId(userId) && isValidId(recordId) &&
                          incoming().keys().hasAll(['userId', 'sessionId', 'memberId', 'date', 'status', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'sessionId', 'memberId', 'date', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                         (
+                           (isOwner(userId) || isAdmin()) ||
+                           (
+                             workspaceExists(userId) &&
+                             incoming().status == 'HADIR' &&
+                             recordId == incoming().sessionId + '_' + incoming().memberId &&
+                             exists(/databases/$(database)/documents/users/$(userId)/attendanceSessions/$(incoming().sessionId))
+                           )
+                         ) &&
                          isValidAttendanceRecord(incoming(), userId);
-        allow update: if isValidId(userId) && isValidId(recordId) && isValidAttendanceRecord(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
+        allow update: if isValidId(userId) && isValidId(recordId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['sessionId', 'memberId', 'date', 'status', 'note', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['sessionId', 'memberId', 'date', 'status', 'note', 'updatedAt']) &&
+                         (
+                           (isOwner(userId) || isAdmin()) ||
+                           (
+                             workspaceExists(userId) &&
+                             incoming().status == 'HADIR' &&
+                             recordId == incoming().sessionId + '_' + incoming().memberId &&
+                             incoming().sessionId == existing().sessionId &&
+                             incoming().memberId == existing().memberId &&
+                             exists(/databases/$(database)/documents/users/$(userId)/attendanceSessions/$(incoming().sessionId))
+                           )
+                         ) &&
+                         isValidAttendanceRecord(incoming(), userId);
         allow delete: if isValidId(userId) && isValidId(recordId) && (isOwner(userId) || isAdmin());
       }
 
@@ -403,14 +445,28 @@ service cloud.firestore {
         allow get: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin()) &&
-                         incoming().keys().hasAll(['userId', 'title', 'category', 'description', 'objectives', 'content', 'completed', 'createdBy', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'title', 'category', 'description', 'objectives', 'content', 'videoUrl', 'completed', 'createdBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'description', 'objectives', 'completed', 'createdBy', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'description', 'objectives', 'content', 'videoUrl', 'pdfFileName', 'pdfPageCount', 'pdfData', 'pdfChunkCount', 'completed', 'createdBy', 'createdAt', 'updatedAt']) &&
                          isValidLearningMaterial(incoming(), userId);
         allow update: if isValidId(userId) && isValidId(materialId) && isValidLearningMaterial(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'objectives', 'content', 'videoUrl', 'completed', 'createdBy', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'objectives', 'content', 'videoUrl', 'pdfFileName', 'pdfPageCount', 'pdfData', 'pdfChunkCount', 'completed', 'createdBy', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin());
+
+        match /pdfChunks/{chunkId} {
+          allow get: if isValidId(userId) && isValidId(materialId) && isValidId(chunkId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+          allow list: if isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+          allow create, update: if isValidId(userId) && isValidId(materialId) && isValidId(chunkId) && (isOwner(userId) || isAdmin()) &&
+                                  incoming().keys().hasAll(['userId', 'materialId', 'chunkIndex', 'chunkData', 'createdAt']) &&
+                                  incoming().keys().hasOnly(['userId', 'materialId', 'chunkIndex', 'chunkData', 'createdAt']) &&
+                                  incoming().userId == userId &&
+                                  incoming().materialId == materialId &&
+                                  incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex <= 50 &&
+                                  isReqStr(incoming(), 'chunkData', 1, 500000) &&
+                                  isValidTimestamp(incoming().createdAt);
+          allow delete: if isValidId(userId) && isValidId(materialId) && isValidId(chunkId) && (isOwner(userId) || isAdmin());
+        }
       }
 
       match /quizQuestions/{questionId} {
@@ -471,12 +527,12 @@ service cloud.firestore {
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(achievementId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'description', 'photoUri', 'certificateNote', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'trophyCount', 'description', 'photoUri', 'certificateNote', 'createdAt', 'updatedAt']) &&
                          isValidAchievement(incoming(), userId);
         allow update: if isValidId(userId) && isValidId(achievementId) && isValidAchievement(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'description', 'photoUri', 'certificateNote', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'level', 'date', 'participantOrRegu', 'competitionCategory', 'rank', 'trophyCount', 'description', 'photoUri', 'certificateNote', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(achievementId) && (isOwner(userId) || isAdmin());
       }
 
@@ -538,12 +594,12 @@ service cloud.firestore {
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
                          isValidAppConfig(incoming(), userId);
         allow update: if isValidId(userId) && isValidId(configId) && isValidAppConfig(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin());
       }
     }
