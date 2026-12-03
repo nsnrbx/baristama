@@ -94,12 +94,14 @@ import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.ScoutRed
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.DateUtils
 import com.example.util.ExportUtils
 import com.example.util.QrBitmapImage
 
@@ -195,9 +197,12 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                                if (!linkedMember?.photoUri.isNullOrBlank()) {
+                                val studentPhotoModel = remember(linkedMember?.photoUri) {
+                                    decodePhotoModel(linkedMember?.photoUri.orEmpty())
+                                }
+                                if (studentPhotoModel != null) {
                                     AsyncImage(
-                                        model = linkedMember?.photoUri,
+                                        model = studentPhotoModel,
                                         contentDescription = "Foto ${linkedMember?.fullName ?: activePortalName}",
                                         modifier = Modifier
                                             .size(48.dp)
@@ -263,9 +268,12 @@ fun SettingsScreen(
                                     border = BorderStroke(1.5.dp, ScoutGold),
                                     modifier = Modifier.size(74.dp)
                                 ) {
-                                    if (linkedMember.photoUri.isNotBlank()) {
+                                    val cardPhotoModel = remember(linkedMember.photoUri) {
+                                        decodePhotoModel(linkedMember.photoUri)
+                                    }
+                                    if (cardPhotoModel != null) {
                                         AsyncImage(
-                                            model = linkedMember.photoUri,
+                                            model = cardPhotoModel,
                                             contentDescription = "Foto ${linkedMember.fullName}",
                                             modifier = Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Crop
@@ -542,7 +550,7 @@ fun SettingsScreen(
                             Text("Cadangan, Pulihkan & Bersihkan Data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
-                                    onClick = { backupLauncher.launch("Cadangan_${appConfig.appName}_2026.json") },
+                                    onClick = { backupLauncher.launch("Cadangan_${appConfig.appName}_${DateUtils.todayDdMmYyyy()}.json") },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("backup_json_button")
@@ -698,6 +706,11 @@ private fun AppCustomizerPanel(
     var heroBannerNote by remember(current) { mutableStateOf(current.heroBannerNote) }
     var customLogoUri by remember(current) { mutableStateOf(current.customLogoUri) }
     var customHeroBannerUri by remember(current) { mutableStateOf(current.customHeroBannerUri) }
+    var customLearningImageUri by remember(current) { mutableStateOf(current.customLearningImageUri) }
+    var customQuizImageUri by remember(current) { mutableStateOf(current.customQuizImageUri) }
+    var customAgendaImageUri by remember(current) { mutableStateOf(current.customAgendaImageUri) }
+    var customAchievementsImageUri by remember(current) { mutableStateOf(current.customAchievementsImageUri) }
+    var customGalleryFallbackUri by remember(current) { mutableStateOf(current.customGalleryFallbackUri) }
     var themeColorKey by remember(current) { mutableStateOf(current.themeColorKey) }
     var themeMode by remember(current) { mutableStateOf(current.themeMode) }
     var allowLearning by remember(current) { mutableStateOf(current.studentAllowLearning) }
@@ -720,6 +733,11 @@ private fun AppCustomizerPanel(
         heroBannerNote = current.heroBannerNote
         customLogoUri = current.customLogoUri
         customHeroBannerUri = current.customHeroBannerUri
+        customLearningImageUri = current.customLearningImageUri
+        customQuizImageUri = current.customQuizImageUri
+        customAgendaImageUri = current.customAgendaImageUri
+        customAchievementsImageUri = current.customAchievementsImageUri
+        customGalleryFallbackUri = current.customGalleryFallbackUri
         themeColorKey = current.themeColorKey
         themeMode = current.themeMode
         allowLearning = current.studentAllowLearning
@@ -731,22 +749,42 @@ private fun AppCustomizerPanel(
         allowQrCard = current.studentAllowQrCard
     }
 
-    var pendingLogoCropUri by remember { mutableStateOf<Uri?>(null) }
+    var activeImageSlotKey by remember { mutableStateOf<String?>(null) }
+    var pendingSlotCrop by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { pendingLogoCropUri = it }
-    }
-    val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { customHeroBannerUri = it.toString() }
+    val menuImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val slot = activeImageSlotKey
+        if (uri != null && slot != null) {
+            pendingSlotCrop = slot to uri.toString()
+        }
     }
 
-    pendingLogoCropUri?.let { cropUri ->
+    pendingSlotCrop?.let { (slot, srcModel) ->
+        val slotTitle = when (slot) {
+            "LOGO" -> "Edit Logo Utama"
+            "HERO" -> "Edit Foto Beranda & Login"
+            "LEARNING" -> "Edit Gambar Pusat Belajar"
+            "QUIZ" -> "Edit Gambar Menu Kuis"
+            "AGENDA" -> "Edit Gambar Menu Agenda"
+            "ACHIEVEMENTS" -> "Edit Gambar Menu Prestasi"
+            else -> "Edit Gambar Default Galeri"
+        }
         PhotoCropResizeDialog(
-            sourceUri = cropUri,
-            onDismiss = { pendingLogoCropUri = null },
+            sourceModel = srcModel,
+            title = slotTitle,
+            maxBase64Chars = 100_000,
+            onDismiss = { pendingSlotCrop = null },
             onApply = { savedUri ->
-                customLogoUri = savedUri
-                pendingLogoCropUri = null
+                when (slot) {
+                    "LOGO" -> customLogoUri = savedUri
+                    "HERO" -> customHeroBannerUri = savedUri
+                    "LEARNING" -> customLearningImageUri = savedUri
+                    "QUIZ" -> customQuizImageUri = savedUri
+                    "AGENDA" -> customAgendaImageUri = savedUri
+                    "ACHIEVEMENTS" -> customAchievementsImageUri = savedUri
+                    "GALLERY" -> customGalleryFallbackUri = savedUri
+                }
+                pendingSlotCrop = null
             }
         )
     }
@@ -756,7 +794,7 @@ private fun AppCustomizerPanel(
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SectionHeader(
             title = "Studio Pengaturan Aplikasi",
-            subtitle = "Ubah nama, identitas gudep, warna tema, logo, banner, dan fitur siswa langsung di dalam aplikasi."
+            subtitle = "Ubah nama, identitas gudep, warna tema, gambar tiap menu, dan fitur siswa langsung di dalam aplikasi."
         )
 
         // 1. Theme & Visual Style
@@ -824,35 +862,97 @@ private fun AppCustomizerPanel(
                     selectedIndex = modes.indexOfFirst { it.key == themeMode }.coerceAtLeast(0),
                     onSelect = { idx -> themeMode = modes[idx].key }
                 )
+            }
+        }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (customLogoUri.isBlank()) "Ganti Logo" else "Logo Kustom")
-                    }
-                    if (customLogoUri.isNotBlank()) {
-                        OutlinedButton(onClick = { customLogoUri = "" }) {
-                            Text("Reset Logo")
-                        }
+        // 1B. Per-menu custom images (Admin can replace built-in illustrations)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = primaryColor)
+                    Column {
+                        Text("Foto & Gambar Setiap Menu Aplikasi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Ganti gambar bawaan di tiap menu dengan foto kegiatan atau logo asli gugus depan Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
+                HorizontalDivider()
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = { bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.weight(1f)
+                val menuSlots = listOf(
+                    Triple("LOGO", "Logo Utama & Ikon Header", customLogoUri) to { customLogoUri = "" },
+                    Triple("HERO", "Banner Beranda & Halaman Login", customHeroBannerUri) to { customHeroBannerUri = "" },
+                    Triple("LEARNING", "Header Menu Pusat Belajar", customLearningImageUri) to { customLearningImageUri = "" },
+                    Triple("QUIZ", "Header Menu Kuis & Evaluasi", customQuizImageUri) to { customQuizImageUri = "" },
+                    Triple("AGENDA", "Header Menu Agenda Kegiatan", customAgendaImageUri) to { customAgendaImageUri = "" },
+                    Triple("ACHIEVEMENTS", "Banner Menu Prestasi & Piala", customAchievementsImageUri) to { customAchievementsImageUri = "" },
+                    Triple("GALLERY", "Gambar Default Galeri", customGalleryFallbackUri) to { customGalleryFallbackUri = "" }
+                )
+
+                menuSlots.forEach { (slotTriple, onReset) ->
+                    val (slotKey, slotLabel, uriValue) = slotTriple
+                    val previewModel = remember(uriValue) { decodePhotoModel(uriValue) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (customHeroBannerUri.isBlank()) "Ganti Foto Beranda" else "Banner Kustom")
-                    }
-                    if (customHeroBannerUri.isNotBlank()) {
-                        OutlinedButton(onClick = { customHeroBannerUri = "" }) {
-                            Text("Reset Banner")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                if (previewModel != null) {
+                                    AsyncImage(
+                                        model = previewModel,
+                                        contentDescription = slotLabel,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            Column {
+                                Text(slotLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (uriValue.isBlank()) "Gambar bawaan aktif" else "Foto kustom aktif (tersimpan di cloud)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uriValue.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else primaryColor
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilledTonalButton(
+                                onClick = {
+                                    activeImageSlotKey = slotKey
+                                    menuImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(if (uriValue.isBlank()) "Ubah" else "Ganti", style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (uriValue.isNotBlank()) {
+                                TextButton(
+                                    onClick = onReset,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
                         }
                     }
                 }
@@ -920,6 +1020,11 @@ private fun AppCustomizerPanel(
                         heroBannerNote = heroBannerNote,
                         customLogoUri = customLogoUri,
                         customHeroBannerUri = customHeroBannerUri,
+                        customLearningImageUri = customLearningImageUri,
+                        customQuizImageUri = customQuizImageUri,
+                        customAgendaImageUri = customAgendaImageUri,
+                        customAchievementsImageUri = customAchievementsImageUri,
+                        customGalleryFallbackUri = customGalleryFallbackUri,
                         themeColorKey = themeColorKey,
                         themeMode = themeMode,
                         studentAllowLearning = allowLearning,

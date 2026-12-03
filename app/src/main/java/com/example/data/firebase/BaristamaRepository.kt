@@ -1,7 +1,9 @@
 package com.example.data.firebase
 
 import android.content.Context
+import android.util.Base64
 import com.example.R
+import com.example.util.DateUtils
 import com.example.data.model.Achievement
 import com.example.data.model.AgendaEvent
 import com.example.data.model.Announcement
@@ -185,11 +187,11 @@ class BaristamaRepository(
     fun observeMembers(uid: String): Flow<List<ScoutMember>> =
         observeSubcollection(uid, "members", ScoutMember::class.java, requireOwnerAuth = true)
 
-    fun observeAttendanceSessions(uid: String): Flow<List<AttendanceSession>> =
-        observeSubcollection(uid, "attendanceSessions", AttendanceSession::class.java, requireOwnerAuth = true)
+    fun observeAttendanceSessions(uid: String, allowStudentRead: Boolean = false): Flow<List<AttendanceSession>> =
+        observeSubcollection(uid, "attendanceSessions", AttendanceSession::class.java, requireOwnerAuth = !allowStudentRead)
 
-    fun observeAttendanceRecords(uid: String): Flow<List<AttendanceRecord>> =
-        observeSubcollection(uid, "attendanceRecords", AttendanceRecord::class.java, requireOwnerAuth = true)
+    fun observeAttendanceRecords(uid: String, allowStudentRead: Boolean = false): Flow<List<AttendanceRecord>> =
+        observeSubcollection(uid, "attendanceRecords", AttendanceRecord::class.java, requireOwnerAuth = !allowStudentRead)
 
     fun observeLearningMaterials(uid: String, allowStudentRead: Boolean = false): Flow<List<LearningMaterial>> =
         observeSubcollection(uid, "learningMaterials", LearningMaterial::class.java, requireOwnerAuth = !allowStudentRead)
@@ -543,6 +545,41 @@ class BaristamaRepository(
 
     suspend fun deleteMember(id: String): Result<Unit> = deleteDoc("members", id)
 
+    suspend fun updateStudentProfile(
+        hostUserId: String,
+        memberId: String,
+        birthPlace: String,
+        birthDate: String,
+        parentName: String,
+        parentPhone: String,
+        address: String,
+        photoUri: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: hostUserId.trim()
+        if (uid.isBlank() || memberId.isBlank()) {
+            return Result.failure(IllegalStateException("Profil anggota belum tertaut ke data KTA."))
+        }
+        val path = "users/$uid/members/$memberId"
+        return try {
+            val payload = ScoutMember(
+                id = memberId,
+                birthPlace = birthPlace,
+                birthDate = birthDate,
+                parentName = parentName,
+                parentPhone = parentPhone,
+                address = address,
+                photoUri = photoUri
+            ).toStudentBiodataUpdateMap()
+            userDoc(uid).collection("members").document(memberId).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // Attendance
     suspend fun saveAttendanceSessionAndRecords(
         session: AttendanceSession,
@@ -611,14 +648,195 @@ class BaristamaRepository(
         }
     }
 
-    // Learning Materials
-    suspend fun saveLearningMaterial(material: LearningMaterial): Result<Unit> {
-        require(material.title.trim().length >= 2) { "Judul materi wajib diisi" }
-        require(material.content.trim().length >= 2) { "Isi materi wajib diisi" }
-        return if (material.id.isBlank()) {
-            createDoc("learningMaterials", { uid -> material.toCreateMap(uid) }).map { }
-        } else {
-            updateDoc("learningMaterials", material.id, material.toUpdateMap())
+    suspend fun ensureOrCreateAttendanceSession(session: AttendanceSession): Result<String> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/attendanceSessions"
+        return try {
+            val uid = requireUserId()
+            require(session.topic.trim().length >= 2) { "Materi latihan wajib diisi" }
+            require(session.date.trim().length >= 4) { "Tanggal wajib diisi" }
+            val sessionRef = if (session.id.isBlank()) {
+                userDoc(uid).collection("attendanceSessions").document()
+            } else {
+                userDoc(uid).collection("attendanceSessions").document(session.id)
+            }
+            path = sessionRef.path
+            if (session.id.isBlank()) {
+                sessionRef.set(session.toCreateMap(uid)).await()
+            } else {
+                sessionRef.update(session.toUpdateMap()).await()
+            }
+            Result.success(sessionRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitStudentQrAttendance(
+        hostUserId: String,
+        memberId: String,
+        studentName: String,
+        sessionId: String,
+        sessionDate: String
+    ): Result<Boolean> {
+        val uid = auth.currentUser?.uid ?: hostUserId.trim()
+        if (uid.isBlank() || memberId.isBlank()) {
+            return Result.failure(IllegalStateException("Akun siswa belum tertaut ke data anggota KTA."))
+        }
+        if (sessionId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Kode sesi presensi tidak valid."))
+        }
+        val recId = "${sessionId}_${memberId}"
+        val path = "users/$uid/attendanceRecords/$recId"
+        return try {
+            val sessionSnap = userDoc(uid).collection("attendanceSessions").document(sessionId).get().await()
+            if (!sessionSnap.exists()) {
+                return Result.failure(IllegalStateException("QR presensi tidak ditemukan atau sesi latihan telah ditutup."))
+            }
+            val resolvedDate = DateUtils.formatDdMmYyyy(
+                sessionSnap.getString("date").orEmpty().ifBlank { sessionDate.ifBlank { DateUtils.todayDdMmYyyy() } }
+            )
+            val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
+            val existing = recRef.get().await()
+            if (existing.exists() && existing.getString("status") == AttendanceStatus.HADIR.name) {
+                return Result.success(false)
+            }
+            val rec = AttendanceRecord(
+                sessionId = sessionId,
+                memberId = memberId,
+                date = resolvedDate,
+                status = AttendanceStatus.HADIR.name,
+                note = "Hadir via Scan QR (${studentName.trim().take(40)})"
+            )
+            if (existing.exists()) {
+                recRef.update(rec.toUpdateMap()).await()
+            } else {
+                recRef.set(rec.toCreateMap(uid)).await()
+            }
+            Result.success(true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // Learning Materials (with optional PDF attachment + view-only cloud chunks)
+    suspend fun saveLearningMaterial(material: LearningMaterial): Result<Unit> =
+        saveLearningMaterialWithPdf(material, null)
+
+    suspend fun saveLearningMaterialWithPdf(
+        material: LearningMaterial,
+        pdfBytes: ByteArray?
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/learningMaterials"
+        return try {
+            val uid = requireUserId()
+            require(material.title.trim().length >= 2) { "Judul materi wajib diisi" }
+            require(
+                material.content.trim().length >= 2 ||
+                    pdfBytes != null ||
+                    material.hasPdf
+            ) { "Isi materi atau file PDF wajib diisi" }
+
+            val colRef = userDoc(uid).collection("learningMaterials")
+            val isNew = material.id.isBlank()
+            val docRef = if (isNew) colRef.document() else colRef.document(material.id)
+            path = docRef.path
+
+            val prepared = if (pdfBytes != null) {
+                val b64 = Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
+                if (b64.length <= 650_000) {
+                    material.copy(
+                        id = docRef.id,
+                        pdfData = b64,
+                        pdfChunkCount = 0L
+                    ) to emptyList()
+                } else {
+                    val chunkSize = 400_000
+                    val chunks = b64.chunked(chunkSize)
+                    require(chunks.size <= 30) { "Ukuran PDF terlalu besar (maksimal sekitar 8 MB)." }
+                    material.copy(
+                        id = docRef.id,
+                        pdfData = "",
+                        pdfChunkCount = chunks.size.toLong()
+                    ) to chunks
+                }
+            } else {
+                material.copy(id = docRef.id) to null
+            }
+
+            val finalMaterial = prepared.first
+            val chunksToWrite = prepared.second
+
+            if (isNew) {
+                docRef.set(finalMaterial.toCreateMap(uid)).await()
+            } else {
+                docRef.update(finalMaterial.toUpdateMap()).await()
+            }
+
+            if (chunksToWrite != null) {
+                val existingChunks = docRef.collection("pdfChunks").get().await()
+                if (!existingChunks.isEmpty) {
+                    existingChunks.documents.chunked(300).forEach { batchDocs ->
+                        val delBatch = db.batch()
+                        batchDocs.forEach { delBatch.delete(it.reference) }
+                        delBatch.commit().await()
+                    }
+                }
+                chunksToWrite.forEachIndexed { index, chunkStr ->
+                    val chunkPayload = mapOf(
+                        "userId" to uid,
+                        "materialId" to docRef.id,
+                        "chunkIndex" to index,
+                        "chunkData" to chunkStr,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    docRef.collection("pdfChunks").document(index.toString()).set(chunkPayload).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadLearningMaterialPdfBytes(
+        hostUserId: String,
+        material: LearningMaterial
+    ): Result<ByteArray> {
+        val uid = auth.currentUser?.uid ?: hostUserId.trim()
+        return try {
+            if (material.pdfData.isNotBlank()) {
+                return Result.success(Base64.decode(material.pdfData, Base64.DEFAULT))
+            }
+            if (uid.isBlank() || material.id.isBlank()) {
+                return Result.failure(IllegalStateException("Workspace belum terhubung untuk membaca PDF."))
+            }
+            val chunksSnap = userDoc(uid).collection("learningMaterials")
+                .document(material.id)
+                .collection("pdfChunks")
+                .get()
+                .await()
+            if (chunksSnap.isEmpty) {
+                return Result.failure(IllegalStateException("Dokumen PDF tidak ditemukan di server."))
+            }
+            val combinedB64 = chunksSnap.documents
+                .sortedBy { it.getLong("chunkIndex") ?: it.id.toLongOrNull() ?: 0L }
+                .joinToString("") { it.getString("chunkData").orEmpty() }
+            require(combinedB64.isNotBlank()) { "Data PDF kosong." }
+            Result.success(Base64.decode(combinedB64, Base64.DEFAULT))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "users/$uid/learningMaterials/${material.id}/pdfChunks")
+            Result.failure(e)
         }
     }
 
@@ -632,7 +850,27 @@ class BaristamaRepository(
             )
         )
 
-    suspend fun deleteLearningMaterial(id: String): Result<Unit> = deleteDoc("learningMaterials", id)
+    suspend fun deleteLearningMaterial(id: String): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val matRef = userDoc(uid).collection("learningMaterials").document(id)
+            val chunksSnap = runCatching { matRef.collection("pdfChunks").get().await() }.getOrNull()
+            if (chunksSnap != null && !chunksSnap.isEmpty) {
+                chunksSnap.documents.chunked(300).forEach { batchDocs ->
+                    val batch = db.batch()
+                    batchDocs.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+            matRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/learningMaterials/$id")
+            Result.failure(e)
+        }
+    }
 
     // Quiz
     suspend fun saveQuizQuestion(question: QuizQuestion): Result<Unit> {
@@ -848,7 +1086,7 @@ class BaristamaRepository(
                         address = obj.optString("address", ""),
                         parentName = obj.optString("parentName", ""),
                         parentPhone = obj.optString("parentPhone", ""),
-                        joinDate = obj.optString("joinDate", "2026-01-01"),
+                        joinDate = obj.optString("joinDate", DateUtils.todayDdMmYyyy()),
                         status = obj.optString("status", "Aktif"),
                         qrCode = "BARISTAMA:$nia"
                     )

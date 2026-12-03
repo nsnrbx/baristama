@@ -23,6 +23,7 @@ import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
+import com.example.util.DateUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -166,15 +167,15 @@ class BaristamaViewModel(
             onSync = { snap, list -> snap.copy(members = list) }
         )
     }
-    val sessionsState = repository.observeAttendanceSessions(currentUserId).toSafeStateFlow(
+    val sessionsState = repository.observeAttendanceSessions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "sesi absensi",
-        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.sessions },
         onSync = { snap, list -> snap.copy(sessions = list) }
     )
-    val recordsState = repository.observeAttendanceRecords(currentUserId).toSafeStateFlow(
+    val recordsState = repository.observeAttendanceRecords(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "catatan absensi",
-        allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
+        allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.records },
         onSync = { snap, list -> snap.copy(records = list) }
     )
@@ -317,9 +318,17 @@ class BaristamaViewModel(
     }
 
     fun saveStaffAccount(account: StaffAccount) {
+        val autoLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
+            _cachedSnapshot.value.members.firstOrNull {
+                it.fullName.trim().equals(account.fullName.trim(), ignoreCase = true)
+            }?.id.orEmpty()
+        } else {
+            account.linkedMemberId.trim()
+        }
+        val normalizedAccount = account.copy(linkedMemberId = autoLinkedId)
         updatePortalSnapshot { snap ->
-            val cleanAcc = account.copy(
-                id = account.id.ifBlank { "local_${System.currentTimeMillis()}" },
+            val cleanAcc = normalizedAccount.copy(
+                id = normalizedAccount.id.ifBlank { "local_${System.currentTimeMillis()}" },
                 userId = currentUserId
             )
             val rest = snap.staffAccounts.filterNot {
@@ -328,7 +337,7 @@ class BaristamaViewModel(
             snap.copy(hostUserId = currentUserId, staffAccounts = rest + cleanAcc)
         }
         runMutation("Akun login berhasil disimpan & disinkronkan online") {
-            repository.saveStaffAccount(account)
+            repository.saveStaffAccount(normalizedAccount)
         }
     }
 
@@ -344,6 +353,42 @@ class BaristamaViewModel(
 
     fun deleteMember(id: String) =
         runMutation("Anggota dihapus") { repository.deleteMember(id) }
+
+    fun saveStudentOwnProfile(
+        member: ScoutMember,
+        onSuccess: () -> Unit = {}
+    ) {
+        val targetMemberId = member.id.ifBlank { _linkedMemberId.value }
+        if (currentUserId.isBlank() || targetMemberId.isBlank()) {
+            _feedbackMessage.value = "Akun siswa belum tertaut ke data anggota KTA."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.updateStudentProfile(
+                hostUserId = currentUserId,
+                memberId = targetMemberId,
+                birthPlace = member.birthPlace,
+                birthDate = member.birthDate,
+                parentName = member.parentName,
+                parentPhone = member.parentPhone,
+                address = member.address,
+                photoUri = member.photoUri
+            ).onSuccess {
+                updatePortalSnapshot { snap ->
+                    val updatedList = snap.members.map {
+                        if (it.id == targetMemberId) member.copy(id = targetMemberId) else it
+                    }
+                    snap.copy(members = updatedList)
+                }
+                _feedbackMessage.value = "Biodata & foto profil tersimpan permanen ke cloud!"
+                onSuccess()
+            }.onFailure { err ->
+                _feedbackMessage.value = err.localizedMessage ?: "Gagal memperbarui profil."
+            }
+            _isBusy.value = false
+        }
+    }
 
     fun importMembersFromCsvRows(rows: List<List<String>>) {
         if (currentUserId.isBlank()) {
@@ -364,6 +409,7 @@ class BaristamaViewModel(
                             if (it == "Bougenville") "Bougenville" else if (gender == "Putri") "Bougenville" else "Meong Congkok"
                         }
                         val roleInRegu = cols.getOrNull(5)?.trim()?.ifBlank { "Anggota" } ?: "Anggota"
+                        val status = if (className.equals("Alumni", ignoreCase = true)) "Alumni" else "Aktif"
                         val res = repository.saveMember(
                             ScoutMember(
                                 nia = nia,
@@ -372,8 +418,8 @@ class BaristamaViewModel(
                                 className = className,
                                 regu = regu,
                                 roleInRegu = roleInRegu,
-                                status = "Aktif",
-                                joinDate = "2026-12-01",
+                                status = status,
+                                joinDate = DateUtils.todayDdMmYyyy(),
                                 qrCode = "BARISTAMA:$nia"
                             )
                         )
@@ -389,11 +435,100 @@ class BaristamaViewModel(
     fun saveAttendanceSession(session: AttendanceSession, records: List<AttendanceRecord>) =
         runMutation("Absensi latihan disimpan") { repository.saveAttendanceSessionAndRecords(session, records) }
 
+    fun createOrGetAttendanceSessionForQr(
+        session: AttendanceSession,
+        onReady: (AttendanceSession) -> Unit
+    ) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Sesi Admin diperlukan untuk membuat QR absensi."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.ensureOrCreateAttendanceSession(session)
+                .onSuccess { sessionId ->
+                    onReady(session.copy(id = sessionId, userId = currentUserId))
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Gagal menyiapkan QR absensi."
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun submitStudentQrCheckIn(
+        sessionId: String,
+        sessionDate: String,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val targetMemberId = _linkedMemberId.value
+        val studentName = _activePortalName.value
+        if (currentUserId.isBlank() || targetMemberId.isBlank()) {
+            val msg = "Akun siswa belum tertaut ke data anggota KTA. Minta Admin menautkan akun di menu Anggota."
+            _feedbackMessage.value = msg
+            onComplete(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.submitStudentQrAttendance(
+                hostUserId = currentUserId,
+                memberId = targetMemberId,
+                studentName = studentName,
+                sessionId = sessionId,
+                sessionDate = sessionDate
+            ).onSuccess { isNewCheckIn ->
+                val msg = if (isNewCheckIn) {
+                    "Presensi HADIR berhasil dicatat untuk $studentName!"
+                } else {
+                    "Kamu sudah tercatat HADIR pada sesi ini."
+                }
+                _feedbackMessage.value = msg
+                onComplete(true, msg)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gagal mencatat presensi QR."
+                _feedbackMessage.value = msg
+                onComplete(false, msg)
+            }
+            _isBusy.value = false
+        }
+    }
+
     fun deleteAttendanceSession(sessionId: String) =
         runMutation("Riwayat absensi dihapus") { repository.deleteAttendanceSession(sessionId) }
 
     fun saveLearningMaterial(material: LearningMaterial) =
         runMutation("Bahan ajar disimpan") { repository.saveLearningMaterial(material) }
+
+    fun saveLearningMaterialWithPdf(
+        material: LearningMaterial,
+        pdfBytes: ByteArray?,
+        onComplete: () -> Unit = {}
+    ) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Hanya Admin/Pembina yang dapat menyimpan materi."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.saveLearningMaterialWithPdf(material, pdfBytes)
+                .onSuccess {
+                    _feedbackMessage.value = if (pdfBytes != null) {
+                        "Materi & dokumen PDF berhasil disimpan!"
+                    } else {
+                        "Bahan ajar disimpan"
+                    }
+                    onComplete()
+                }
+                .onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan materi PDF."
+                }
+            _isBusy.value = false
+        }
+    }
+
+    suspend fun loadMaterialPdfBytes(material: LearningMaterial): Result<ByteArray> =
+        repository.loadLearningMaterialPdfBytes(currentUserId, material)
 
     fun toggleMaterialCompleted(material: LearningMaterial) {
         if (isMemberPinSession || currentUserId.isBlank()) {
