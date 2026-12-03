@@ -1141,10 +1141,21 @@ fun StaffAccountDialog(
                         value = selectedMemberLabel,
                         options = memberOptions,
                         onSelected = { label ->
-                            linkedMemberId = if (label == "Tidak Terhubung") {
-                                ""
+                            if (label == "Tidak Terhubung") {
+                                linkedMemberId = ""
                             } else {
-                                members.firstOrNull { "${it.fullName} (${it.nia})" == label }?.id.orEmpty()
+                                val matched = members.firstOrNull { "${it.fullName} (${it.nia})" == label }
+                                linkedMemberId = matched?.id.orEmpty()
+                                if (matched != null) {
+                                    if (fullName.isBlank()) {
+                                        fullName = matched.fullName
+                                    }
+                                    if (username.isBlank()) {
+                                        username = matched.fullName.lowercase()
+                                            .filter { it.isLetterOrDigit() }
+                                            .take(12)
+                                    }
+                                }
                             }
                         }
                     )

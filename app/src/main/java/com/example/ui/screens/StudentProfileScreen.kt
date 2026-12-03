@@ -67,7 +67,9 @@ import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.util.DateUtils
+import com.example.util.NetworkQuality
 import com.example.util.QrBitmapImage
+import com.example.util.rememberNetworkStatus
 
 @Composable
 fun StudentProfileScreen(
@@ -80,6 +82,7 @@ fun StudentProfileScreen(
     val portalName by viewModel.activePortalName.collectAsStateWithLifecycle()
     val linkedMemberId by viewModel.linkedMemberId.collectAsStateWithLifecycle()
     val members = ((viewModel.membersState.collectAsStateWithLifecycle().value as? UiState.Success)?.data).orEmpty()
+    val (networkStatus, refreshNetwork) = rememberNetworkStatus()
 
     val myMember = remember(members, linkedMemberId) {
         members.firstOrNull { it.id == linkedMemberId } ?: members.firstOrNull()
@@ -349,6 +352,11 @@ fun StudentProfileScreen(
                         )
                         Button(
                             onClick = {
+                                if (networkStatus.quality == NetworkQuality.OFFLINE) {
+                                    refreshNetwork()
+                                    viewModel.showMessage("HP Anda sedang offline. Hubungkan internet (Wi-Fi/Data) agar biodata & foto profil tersimpan permanen di cloud.")
+                                    return@Button
+                                }
                                 val normalizedBirth = if (birthDate.isNotBlank()) DateUtils.formatDdMmYyyy(birthDate) else ""
                                 birthDate = normalizedBirth
                                 viewModel.saveStudentOwnProfile(
@@ -399,16 +407,21 @@ fun StudentProfileScreen(
                 photoUri = encodedDataUri
                 pendingCropModel = null
                 if (myMember != null) {
-                    viewModel.saveStudentOwnProfile(
-                        myMember.copy(
-                            birthPlace = birthPlace.trim(),
-                            birthDate = if (birthDate.isNotBlank()) DateUtils.formatDdMmYyyy(birthDate) else "",
-                            parentName = parentName.trim(),
-                            parentPhone = parentPhone.trim(),
-                            address = address.trim(),
-                            photoUri = encodedDataUri
+                    if (networkStatus.quality == NetworkQuality.OFFLINE) {
+                        refreshNetwork()
+                        viewModel.showMessage("Foto dipilih. Hubungkan internet lalu tekan Simpan agar foto profil tersimpan di cloud.")
+                    } else {
+                        viewModel.saveStudentOwnProfile(
+                            myMember.copy(
+                                birthPlace = birthPlace.trim(),
+                                birthDate = if (birthDate.isNotBlank()) DateUtils.formatDdMmYyyy(birthDate) else "",
+                                parentName = parentName.trim(),
+                                parentPhone = parentPhone.trim(),
+                                address = address.trim(),
+                                photoUri = encodedDataUri
+                            )
                         )
-                    )
+                    }
                 }
             }
         )

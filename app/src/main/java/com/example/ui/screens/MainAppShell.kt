@@ -2,12 +2,17 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,6 +104,8 @@ import com.example.ui.components.RoleBadgePill
 import com.example.ui.theme.ScoutRed
 import com.example.ui.theme.ScoutRedContainer
 import com.example.ui.viewmodel.BaristamaViewModel
+import com.example.util.NetworkStatusBanner
+import com.example.util.rememberNetworkStatus
 import kotlinx.coroutines.launch
 
 fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
@@ -134,6 +141,7 @@ fun MainAppShell(
     val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val (networkStatus, refreshNetwork) = rememberNetworkStatus()
 
     var currentMenu by rememberSaveable { mutableStateOf(NavMenu.DASHBOARD) }
     var showPreviewRoleDialog by rememberSaveable { mutableStateOf(false) }
@@ -346,17 +354,30 @@ fun MainAppShell(
                         Column(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = primaryColor,
-                                    titleContentColor = Color.White,
-                                    navigationIconContentColor = Color.White,
-                                    actionIconContentColor = Color.White
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                    navigationIconContentColor = primaryColor,
+                                    actionIconContentColor = primaryColor
                                 ),
                                 navigationIcon = {
                                     IconButton(
                                         onClick = { scope.launch { drawerState.open() } },
                                         modifier = Modifier.testTag("open_drawer_button")
                                     ) {
-                                        Icon(Icons.Rounded.Menu, contentDescription = "Menu Navigasi")
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(primaryContainer.copy(alpha = 0.72f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Menu,
+                                                contentDescription = "Menu Navigasi",
+                                                tint = primaryColor,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 },
                                 title = {
@@ -371,7 +392,8 @@ fun MainAppShell(
                                         Text(
                                             text = "${appConfig.appName} • Gudep ${appConfig.gudepNumber}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.88f)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = primaryColor
                                         )
                                     }
                                 },
@@ -384,12 +406,13 @@ fun MainAppShell(
                                             Icon(
                                                 Icons.Rounded.Lock,
                                                 contentDescription = "Mode Login Anggota",
-                                                tint = Color.White
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         Surface(
-                                            color = Color.White.copy(alpha = 0.18f),
+                                            color = primaryContainer.copy(alpha = 0.85f),
                                             shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(0.75.dp, primaryColor.copy(alpha = 0.25f)),
                                             modifier = Modifier
                                                 .padding(end = 10.dp)
                                                 .clip(RoundedCornerShape(999.dp))
@@ -404,28 +427,29 @@ fun MainAppShell(
                                                     text = activeRole.label,
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color.White
+                                                    color = primaryColor
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Icon(
                                                     Icons.Rounded.SwapHoriz,
                                                     contentDescription = "Pratinjau Tampilan",
-                                                    tint = Color.White,
+                                                    tint = primaryColor,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
                                     } else {
                                         Surface(
-                                            color = Color.White.copy(alpha = 0.18f),
+                                            color = primaryContainer.copy(alpha = 0.85f),
                                             shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(0.75.dp, primaryColor.copy(alpha = 0.25f)),
                                             modifier = Modifier.padding(end = 4.dp)
                                         ) {
                                             Text(
                                                 text = activeRole.label,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White,
+                                                color = primaryColor,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                             )
                                         }
@@ -433,7 +457,7 @@ fun MainAppShell(
                                             Icon(
                                                 Icons.AutoMirrored.Rounded.Logout,
                                                 contentDescription = "Keluar",
-                                                tint = Color.White
+                                                tint = ScoutRed
                                             )
                                         }
                                     }
@@ -443,8 +467,7 @@ fun MainAppShell(
                             // Precision top module pill tab strip for 1-tap navigation across all permitted modules
                             if (!isWideScreen) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    tonalElevation = 1.dp,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     BaristamaScrollableTabs(
@@ -456,50 +479,74 @@ fun MainAppShell(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                HorizontalDivider(
+                                    thickness = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
                             }
                         }
                     },
                     bottomBar = {
                         if (!isWideScreen) {
-                            NavigationBar(
-                                windowInsets = WindowInsets.navigationBars,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                            ) {
-                                bottomTabs.forEach { tab ->
-                                    NavigationBarItem(
-                                        selected = currentMenu == tab,
-                                        onClick = { currentMenu = tab },
-                                        icon = { Icon(navIconFor(tab), contentDescription = tab.title) },
-                                        label = { Text(tab.shortLabel, maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = primaryColor,
-                                            selectedTextColor = primaryColor,
-                                            indicatorColor = primaryContainer
-                                        ),
-                                        modifier = Modifier.testTag("bottom_nav_${tab.route}")
-                                    )
+                            Column {
+                                HorizontalDivider(
+                                    thickness = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
+                                NavigationBar(
+                                    windowInsets = WindowInsets.navigationBars,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    bottomTabs.forEach { tab ->
+                                        NavigationBarItem(
+                                            selected = currentMenu == tab,
+                                            onClick = { currentMenu = tab },
+                                            icon = { Icon(navIconFor(tab), contentDescription = tab.title) },
+                                            label = { Text(tab.shortLabel, maxLines = 1) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = primaryColor,
+                                                selectedTextColor = primaryColor,
+                                                indicatorColor = primaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("bottom_nav_${tab.route}")
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 ) { innerPadding ->
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.background)
                             .padding(innerPadding)
                     ) {
+                        NetworkStatusBanner(
+                            status = networkStatus,
+                            onRefresh = refreshNetwork,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         AnimatedContent(
                             targetState = currentMenu,
                             transitionSpec = {
                                 val forward = targetState.ordinal >= initialState.ordinal
-                                (fadeIn(animationSpec = tween(220)) + slideInHorizontally(animationSpec = tween(240)) { width ->
-                                    if (forward) width / 8 else -width / 8
-                                }).togetherWith(
-                                    fadeOut(animationSpec = tween(180)) + slideOutHorizontally(animationSpec = tween(220)) { width ->
-                                        if (forward) -width / 10 else width / 10
-                                    }
+                                val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                                    dampingRatio = 0.86f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                                (fadeIn(animationSpec = tween(260)) +
+                                    scaleIn(initialScale = 0.96f, animationSpec = tween(260)) +
+                                    slideInHorizontally(animationSpec = slideSpec) { width ->
+                                        if (forward) width / 3 else -width / 3
+                                    }).togetherWith(
+                                    fadeOut(animationSpec = tween(180)) +
+                                        scaleOut(targetScale = 0.98f, animationSpec = tween(180)) +
+                                        slideOutHorizontally(animationSpec = tween(220)) { width ->
+                                            if (forward) -width / 6 else width / 6
+                                        }
                                 )
                             },
                             label = "menu_transition"
@@ -536,6 +583,7 @@ fun MainAppShell(
                                     onSignOut = onSignOut
                                 )
                             }
+                        }
                         }
                     }
                 }

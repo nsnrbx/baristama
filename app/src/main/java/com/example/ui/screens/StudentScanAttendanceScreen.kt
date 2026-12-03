@@ -66,7 +66,9 @@ import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.util.CameraQrPreview
 import com.example.util.DateUtils
+import com.example.util.NetworkQuality
 import com.example.util.parseAttendanceSessionQrPayload
+import com.example.util.rememberNetworkStatus
 
 @Composable
 fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
@@ -81,6 +83,7 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
 
     val myMember = members.firstOrNull { it.id == linkedMemberId } ?: members.firstOrNull()
     val resolvedMemberId = myMember?.id ?: linkedMemberId
+    val (networkStatus, refreshNetwork) = rememberNetworkStatus()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -103,6 +106,13 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
     }
 
     fun handleQrPayload(raw: String) {
+        if (networkStatus.quality == NetworkQuality.OFFLINE) {
+            refreshNetwork()
+            val msg = "HP Anda sedang offline (tidak terhubung internet). Aktifkan Wi-Fi atau Data Seluler agar presensi tercatat online."
+            lastCheckInResult = false to msg
+            viewModel.showMessage(msg)
+            return
+        }
         val parsed = parseAttendanceSessionQrPayload(raw)
         if (parsed == null) {
             lastCheckInResult = false to "QR tidak dikenali sebagai QR Presensi Baristama."

@@ -123,7 +123,7 @@ data class ScoutMember(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val isAlumni: Boolean
-        get() = status.equals("Alumni", ignoreCase = true) || className.equals("Alumni", ignoreCase = true)
+        get() = status.contains("Alumni", ignoreCase = true) || className.contains("Alumni", ignoreCase = true)
 
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)

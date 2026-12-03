@@ -5,6 +5,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -96,6 +106,9 @@ import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.StatusHadir
 import com.example.ui.theme.StatusHadirContainer
 import com.example.util.ExportUtils
+import com.example.util.NetworkQuality
+import com.example.util.NetworkStatusBanner
+import com.example.util.rememberNetworkStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
@@ -115,6 +128,7 @@ fun AuthScreen(
     val repository = remember(context) { BaristamaRepository(context) }
     val appConfig = LocalBaristamaConfig.current
     val primaryColor = MaterialTheme.colorScheme.primary
+    val (networkStatus, refreshNetwork) = rememberNetworkStatus()
 
     // Student Username & PIN login is ALWAYS the default landing screen.
     // Admin Google Sign-In is opened exclusively via the compact top-right Admin tab.
@@ -179,7 +193,8 @@ fun AuthScreen(
                 Brush.verticalGradient(
                     listOf(
                         primaryColor,
-                        primaryColor.copy(alpha = 0.80f),
+                        primaryColor.copy(alpha = 0.88f),
+                        primaryColor.copy(alpha = 0.35f),
                         MaterialTheme.colorScheme.background,
                         MaterialTheme.colorScheme.background
                     )
@@ -272,6 +287,13 @@ fun AuthScreen(
             }
         }
 
+        // Online / Lag / Offline Notification Bar
+        NetworkStatusBanner(
+            status = networkStatus,
+            onRefresh = refreshNetwork,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        )
+
         // Scrollable Centered Login Area
         Box(
             modifier = Modifier
@@ -320,13 +342,13 @@ fun AuthScreen(
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (!infoMessage.isNullOrBlank()) {
@@ -360,7 +382,22 @@ fun AuthScreen(
                         }
                     }
 
-                    AnimatedContent(targetState = isAdminPortal, label = "auth_portal_mode") { adminMode ->
+                    AnimatedContent(
+                        targetState = isAdminPortal,
+                        transitionSpec = {
+                            (fadeIn(tween(260)) +
+                                scaleIn(
+                                    initialScale = 0.96f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                                ) +
+                                slideInVertically(tween(260)) { it / 16 }).togetherWith(
+                                fadeOut(tween(180)) +
+                                    scaleOut(targetScale = 0.98f, animationSpec = tween(180)) +
+                                    slideOutVertically(tween(180)) { -it / 20 }
+                            )
+                        },
+                        label = "auth_portal_mode"
+                    ) { adminMode ->
                         if (!adminMode) {
                             // PRIMARY STUDENT LANDING VIEW: USERNAME & PIN ONLY (NO GOOGLE SIGN-IN)
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -476,6 +513,12 @@ fun AuthScreen(
 
                                 Button(
                                     onClick = {
+                                        if (networkStatus.quality == NetworkQuality.OFFLINE) {
+                                            refreshNetwork()
+                                            errorMessage = "HP Anda sedang offline (tidak terhubung ke internet). Aktifkan Wi-Fi atau Data Seluler terlebih dahulu karena aplikasi Baristama terintegrasi secara online."
+                                            infoMessage = null
+                                            return@Button
+                                        }
                                         errorMessage = null
                                         infoMessage = null
                                         isLoading = true
@@ -677,6 +720,11 @@ fun AuthScreen(
                                 } else {
                                     Button(
                                         onClick = {
+                                            if (networkStatus.quality == NetworkQuality.OFFLINE) {
+                                                refreshNetwork()
+                                                errorMessage = "HP Anda sedang offline. Aktifkan internet (Wi-Fi / Data Seluler) untuk masuk sebagai Admin."
+                                                return@Button
+                                            }
                                             errorMessage = null
                                             isLoading = true
                                             onGoogleSignInClicked(

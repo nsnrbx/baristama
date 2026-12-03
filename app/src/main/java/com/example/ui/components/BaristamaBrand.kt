@@ -102,7 +102,7 @@ fun BaristamaSegmentedTabs(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier
@@ -115,19 +115,19 @@ fun BaristamaSegmentedTabs(
             tabs.forEachIndexed { index, tab ->
                 val selected = index == selectedIndex
                 val bgColor by animateColorAsState(
-                    targetValue = if (selected) primaryColor else Color.Transparent,
+                    targetValue = if (selected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
                     animationSpec = spring(),
                     label = "pill_tab_bg"
                 )
                 val fgColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = spring(),
                     label = "pill_tab_fg"
                 )
                 Surface(
                     color = bgColor,
                     shape = RoundedCornerShape(12.dp),
-                    shadowElevation = if (selected) 2.dp else 0.dp,
+                    shadowElevation = if (selected) 3.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 44.dp)
@@ -184,14 +184,24 @@ fun BaristamaScrollableTabs(
         val primaryColor = MaterialTheme.colorScheme.primary
         tabs.forEachIndexed { index, tab ->
             val selected = index == selectedIndex
+            val chipBg by animateColorAsState(
+                targetValue = if (selected) primaryColor else MaterialTheme.colorScheme.surfaceContainerLowest,
+                animationSpec = spring(),
+                label = "scroll_pill_bg"
+            )
+            val chipFg by animateColorAsState(
+                targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                animationSpec = spring(),
+                label = "scroll_pill_fg"
+            )
             Surface(
-                color = if (selected) primaryColor else MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = chipBg,
                 shape = RoundedCornerShape(999.dp),
                 border = BorderStroke(
-                    width = 1.dp,
+                    width = if (selected) 1.dp else 0.75.dp,
                     color = if (selected) primaryColor else MaterialTheme.colorScheme.outlineVariant
                 ),
-                shadowElevation = if (selected) 2.dp else 0.dp,
+                shadowElevation = if (selected) 3.dp else 0.5.dp,
                 modifier = Modifier
                     .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(999.dp))
@@ -215,7 +225,7 @@ fun BaristamaScrollableTabs(
                         text = tab.label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = chipFg,
                         maxLines = 1
                     )
                 }
@@ -362,12 +372,12 @@ fun StatMetricCard(
 ) {
     Card(
         modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

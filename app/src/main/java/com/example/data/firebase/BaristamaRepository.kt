@@ -7,6 +7,7 @@ import com.example.util.DateUtils
 import com.example.data.model.Achievement
 import com.example.data.model.AgendaEvent
 import com.example.data.model.Announcement
+import com.example.data.model.AppRole
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
@@ -468,8 +469,35 @@ class BaristamaRepository(
     suspend fun syncAllMemberLoginsForUser(uid: String) {
         runCatching {
             val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
+            val memberDocs = runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
+            val memberIdByName = memberDocs?.documents
+                ?.mapNotNull { doc ->
+                    val name = doc.getString("fullName")?.trim()?.lowercase().orEmpty()
+                    if (name.isBlank()) null else name to doc.id
+                }
+                ?.toMap()
+                .orEmpty()
+
             staffDocs.documents.forEach { doc ->
-                val acc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                val rawAcc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                val resolvedId = if (rawAcc.appRole == AppRole.ANGGOTA && rawAcc.linkedMemberId.isBlank()) {
+                    memberIdByName[rawAcc.fullName.trim().lowercase()].orEmpty()
+                } else {
+                    rawAcc.linkedMemberId
+                }
+                val acc = if (resolvedId != rawAcc.linkedMemberId) {
+                    runCatching {
+                        doc.reference.update(
+                            mapOf(
+                                "linkedMemberId" to resolvedId,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                    rawAcc.copy(linkedMemberId = resolvedId)
+                } else {
+                    rawAcc
+                }
                 if (acc.username.trim().length >= 2 && acc.pinCode.trim().length >= 4) {
                     runCatching { upsertMemberLoginIndex(uid, doc.id, acc) }
                 }
@@ -484,24 +512,34 @@ class BaristamaRepository(
         require(account.fullName.trim().length >= 2) { "Nama lengkap minimal 2 karakter" }
         return try {
             val uid = requireUserId()
-            if (account.id.isBlank()) {
-                val docRef = userDoc(uid).collection("staffAccounts").document()
-                docRef.set(account.toCreateMap(uid)).await()
-                upsertMemberLoginIndex(uid, docRef.id, account)
+            val resolvedLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
+                val targetName = account.fullName.trim()
+                val memberDocs = runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
+                memberDocs?.documents?.firstOrNull { doc ->
+                    doc.getString("fullName")?.trim().equals(targetName, ignoreCase = true)
+                }?.id.orEmpty()
             } else {
-                val docRef = userDoc(uid).collection("staffAccounts").document(account.id)
+                account.linkedMemberId.trim()
+            }
+            val resolvedAccount = account.copy(linkedMemberId = resolvedLinkedId)
+            if (resolvedAccount.id.isBlank()) {
+                val docRef = userDoc(uid).collection("staffAccounts").document()
+                docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                upsertMemberLoginIndex(uid, docRef.id, resolvedAccount)
+            } else {
+                val docRef = userDoc(uid).collection("staffAccounts").document(resolvedAccount.id)
                 val oldSnap = runCatching { docRef.get().await() }.getOrNull()
                 val oldUsername = oldSnap?.getString("username").orEmpty()
                 val oldPin = oldSnap?.getString("pinCode").orEmpty()
-                docRef.update(account.toUpdateMap()).await()
+                docRef.update(resolvedAccount.toUpdateMap()).await()
                 if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
                     val oldKey = computeMemberLoginKey(oldUsername, oldPin)
-                    val newKey = computeMemberLoginKey(account.username, account.pinCode)
+                    val newKey = computeMemberLoginKey(resolvedAccount.username, resolvedAccount.pinCode)
                     if (oldKey != newKey) {
                         runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
                     }
                 }
-                upsertMemberLoginIndex(uid, account.id, account)
+                upsertMemberLoginIndex(uid, resolvedAccount.id, resolvedAccount)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -537,11 +575,36 @@ class BaristamaRepository(
     suspend fun saveMember(member: ScoutMember): Result<Unit> {
         require(member.nia.trim().length >= 2) { "NIA minimal 2 karakter" }
         require(member.fullName.trim().length >= 2) { "Nama anggota minimal 2 karakter" }
-        return if (member.id.isBlank()) {
-            createDoc("members", { uid -> member.toCreateMap(uid) }).map { }
+        val uid = auth.currentUser?.uid.orEmpty()
+        val saveRes = if (member.id.isBlank()) {
+            createDoc("members", { u -> member.toCreateMap(u) })
         } else {
-            updateDoc("members", member.id, member.toUpdateMap())
+            updateDoc("members", member.id, member.toUpdateMap()).map { member.id }
         }
+        val savedMemberId = saveRes.getOrNull()
+        if (uid.isNotBlank() && !savedMemberId.isNullOrBlank()) {
+            runCatching {
+                val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
+                val targetName = member.fullName.trim()
+                staffDocs.documents.forEach { doc ->
+                    val acc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                    if (acc.appRole == AppRole.ANGGOTA &&
+                        acc.linkedMemberId.isBlank() &&
+                        acc.fullName.trim().equals(targetName, ignoreCase = true)
+                    ) {
+                        val updatedAcc = acc.copy(linkedMemberId = savedMemberId)
+                        doc.reference.update(
+                            mapOf(
+                                "linkedMemberId" to savedMemberId,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                        upsertMemberLoginIndex(uid, doc.id, updatedAcc)
+                    }
+                }
+            }
+        }
+        return saveRes.map { }
     }
 
     suspend fun deleteMember(id: String): Result<Unit> = deleteDoc("members", id)

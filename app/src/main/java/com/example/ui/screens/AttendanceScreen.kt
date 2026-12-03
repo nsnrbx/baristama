@@ -384,8 +384,11 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     onClick = {
                                         val formattedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
                                         date = formattedDate
+                                        val effectiveSessionId = editingSessionId.ifBlank {
+                                            liveQrRecords.firstOrNull()?.sessionId.orEmpty()
+                                        }
                                         val session = AttendanceSession(
-                                            id = editingSessionId,
+                                            id = effectiveSessionId,
                                             date = formattedDate,
                                             topic = topic,
                                             reguFilter = reguFilter,
@@ -393,10 +396,10 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             createdBy = viewModel.activePortalName.value
                                         )
                                         val records = filteredMembers.map { m ->
-                                            val existingId = if (editingSessionId.isNotBlank()) "${editingSessionId}_${m.id}" else ""
+                                            val existingId = if (effectiveSessionId.isNotBlank()) "${effectiveSessionId}_${m.id}" else ""
                                             AttendanceRecord(
                                                 id = existingId,
-                                                sessionId = editingSessionId,
+                                                sessionId = effectiveSessionId,
                                                 memberId = m.id,
                                                 date = formattedDate,
                                                 status = (draftStatuses[m.id] ?: AttendanceStatus.ALPA).name,
